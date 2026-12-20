@@ -1,0 +1,16 @@
+node_modules
+dist
+dist-ssr
+*.local
+.vite
+coverage
+shots
+engine/.venv
+engine/.data/*
+engine/vendor/DeFormer/**/__pycache__
+engine/**/__pycache__
+*.pyc
+*.log
+.env
+.DS_Store
+Thumbs.db

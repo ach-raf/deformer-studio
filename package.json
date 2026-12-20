@@ -1,0 +1,52 @@
+{
+  "name": "deformer-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A 12-stem music workstation for Meta's DeFormer model — web and desktop.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ach-raf/deformer-studio.git"
+  },
+  "homepage": "https://github.com/ach-raf/deformer-studio#readme",
+  "bugs": {
+    "url": "https://github.com/ach-raf/deformer-studio/issues"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --pretty false",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke-ui.mjs",
+    "smoke:engine": "node scripts/smoke-engine.mjs",
+    "check": "pnpm typecheck && pnpm test && pnpm build",
+    "tauri": "tauri",
+    "fetch:uv": "node scripts/fetch-uv.mjs",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "node scripts/fetch-uv.mjs && tauri build --bundles nsis",
+    "engine": "node scripts/start-engine.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "fflate": "^0.8.4",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

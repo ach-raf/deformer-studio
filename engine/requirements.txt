@@ -1,0 +1,11 @@
+# DeFormer Studio local engine
+# Python 3.12 is recommended. Torch is installed separately by scripts/setup-engine.ps1
+# because the correct wheel depends on whether you have an NVIDIA GPU.
+# CUDA installs also get triton-windows==3.9.0.post30 (optional; powers the torch.compile'd
+# fused attention norm+RoPE on GPUs with 10 GB+ VRAM; the engine falls back to eager without it).
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+soundfile>=0.12
+numpy>=1.24
+imageio-ffmpeg>=0.5

@@ -1,0 +1,75 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "DeFormer Studio",
+  "version": "0.1.0",
+  "identifier": "studio.deformer.desktop",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "DeFormer Studio",
+        "width": 1440,
+        "height": 920,
+        "minWidth": 1024,
+        "minHeight": 700,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Music",
+    "publisher": "DeFormer Studio contributors",
+    "homepage": "https://github.com/ach-raf/deformer-studio",
+    "shortDescription": "12-stem music workstation powered by DeFormer",
+    "longDescription": "DeFormer Studio separates stereo music into twelve instrument-family stems with Meta's DeFormer model, running locally on your machine, then lets you mix, loop, slow down, transpose and export every part.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../engine/server.py": "engine/server.py",
+      "../engine/runner.py": "engine/runner.py",
+      "../engine/fast_attention.py": "engine/fast_attention.py",
+      "../engine/requirements.txt": "engine/requirements.txt",
+      "../engine/checkpoints.json": "engine/checkpoints.json",
+      "../scripts/bootstrap-engine.ps1": "engine/bootstrap.ps1",
+      "bin/uv.exe": "bin/uv.exe",
+      "../engine/vendor/DeFormer/deformer": "engine/vendor/DeFormer/deformer",
+      "../engine/vendor/DeFormer/LICENSE": "engine/vendor/DeFormer/LICENSE",
+      "../engine/vendor/DeFormer/README.md": "engine/vendor/DeFormer/README.md",
+      "../engine/vendor/DeFormer/CITATION.cff": "engine/vendor/DeFormer/CITATION.cff",
+      "../engine/vendor/DeFormer/pyproject.toml": "engine/vendor/DeFormer/pyproject.toml"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "compression": "lzma",
+        "languages": ["English"]
+      }
+    },
+    "android": {
+      "debugApplicationIdSuffix": ".debug"
+    }
+  }
+}

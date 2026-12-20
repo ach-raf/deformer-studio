@@ -1,0 +1,143 @@
+export type StemName =
+  | 'drums'
+  | 'bass'
+  | 'vocals'
+  | 'piano'
+  | 'ac_guitar'
+  | 'e_guitar'
+  | 'wind'
+  | 'pitched_perc'
+  | 'keys'
+  | 'sitar'
+  | 'sfx'
+  | 'strings';
+
+export type EngineModelId = 'deformer_m' | 'deformer_s' | 'deformer_paper' | 'deformer_paper_adv';
+
+export interface StemMixState {
+  volume: number; // 0..1.5 linear gain
+  pan: number; // -1..1
+  muted: boolean;
+  solo: boolean;
+}
+
+export type MixState = Record<StemName, StemMixState>;
+
+export interface StemPeaks {
+  min: Float32Array;
+  max: Float32Array;
+}
+
+export interface SessionData {
+  id: string;
+  title: string;
+  subtitle: string;
+  source: 'demo' | 'deformer';
+  modelLabel: string;
+  duration: number;
+  sampleRate: number;
+  bpm: number;
+  musicalKey: string;
+  stems: StemName[];
+  buffers: Partial<Record<StemName, AudioBuffer>>;
+  peaks: Partial<Record<StemName, StemPeaks>>;
+  jobId?: string;
+  fileName?: string;
+  createdAt: number;
+}
+
+export interface TransportState {
+  playing: boolean;
+  position: number; // buffer seconds
+  loopEnabled: boolean;
+  loopStart: number;
+  loopEnd: number;
+  rate: number; // combined speed * transpose factor
+  speed: number; // tape speed multiplier
+  semitones: number; // transpose in semitones (also moves with playbackRate)
+  metronome: boolean;
+}
+
+export interface ExportOptions {
+  scope: 'mix' | 'stems';
+  bitDepth: 16 | 24 | 32;
+  range: 'full' | 'loop';
+  selected: StemName[];
+  normalize: boolean;
+}
+
+export interface EngineModelInfo {
+  id: EngineModelId;
+  file: string;
+  label: string;
+  available: boolean;
+  size_bytes?: number;
+}
+
+export interface EngineHealth {
+  status: 'ok';
+  version: string;
+  device: 'cuda' | 'cpu';
+  gpu: string | null;
+  vram_gb?: number | null;
+  torch: string;
+  cuda: string | null;
+  ffmpeg: boolean;
+  stems: StemName[];
+  allowed_origins?: string[];
+  setup: {
+    checkpoints_dir: string;
+    data_dir: string;
+  };
+  models: EngineModelInfo[];
+}
+
+export type JobStatus = 'queued' | 'loading' | 'separating' | 'finalizing' | 'done' | 'error' | 'cancelled';
+
+export interface EngineJob {
+  id: string;
+  status: JobStatus;
+  stage: string;
+  progress: number; // 0..100
+  filename: string;
+  title: string;
+  model: EngineModelId;
+  model_label: string;
+  created_at: number;
+  started_at?: number;
+  finished_at?: number;
+  duration?: number;
+  sample_rate?: number;
+  stems?: StemName[];
+  peaks?: Partial<Record<StemName, { min: number[]; max: number[] }>>;
+  error?: string | null;
+  windows_total?: number;
+  windows_done?: number;
+  device?: string;
+  overlap?: number;
+  batch_size?: number;
+  bytes?: number;
+}
+
+export interface EngineJobCreated {
+  job_id: string;
+}
+
+export type ViewId = 'studio' | 'library' | 'models' | 'guide';
+
+export interface ToastMessage {
+  id: number;
+  tone: 'info' | 'success' | 'error';
+  title: string;
+  detail?: string;
+}
+
+export interface ProcessingState {
+  phase: 'upload' | 'job' | 'loading';
+  sourceName: string;
+  startedAt: number;
+  uploadProgress: number; // 0..1
+  job: EngineJob | null;
+  loadedStems?: number;
+  totalStems?: number;
+}

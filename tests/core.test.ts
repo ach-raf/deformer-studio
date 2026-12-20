@@ -1,0 +1,216 @@
+import { describe, expect, it } from 'vitest';
+import { unzipSync } from 'fflate';
+import { encodeWav, exportFilename, renderMixdown, renderStemPack, bytesToBase64 } from '../src/lib/wav';
+import {
+  clamp,
+  formatBytes,
+  formatTime,
+  gainToDb,
+  sanitizeFilename,
+  semitonesToRate,
+  transposeLabel,
+} from '../src/lib/format';
+import { normalizeEngineUrl } from '../src/lib/storage';
+import type { MixState, SessionData, StemName } from '../src/types';
+
+function fakeBuffer(samplesPerChannel: number[][], sampleRate = 1000): AudioBuffer {
+  const channels = samplesPerChannel.map((data) => Float32Array.from(data));
+  const length = channels[0].length;
+  return {
+    numberOfChannels: channels.length,
+    length,
+    sampleRate,
+    duration: length / sampleRate,
+    getChannelData: (channel: number) => channels[channel],
+  } as unknown as AudioBuffer;
+}
+
+function readFloat(wav: Uint8Array, byteOffset: number): number {
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  return view.getFloat32(byteOffset, true);
+}
+
+function readInt16(wav: Uint8Array, byteOffset: number): number {
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  return view.getInt16(byteOffset, true);
+}
+
+function makeMix(overrides: Partial<Record<StemName, Partial<MixState[StemName]>>> = {}): MixState {
+  const stems: StemName[] = [
+    'drums', 'bass', 'vocals', 'piano', 'ac_guitar', 'e_guitar',
+    'wind', 'pitched_perc', 'keys', 'sitar', 'sfx', 'strings',
+  ];
+  return Object.fromEntries(
+    stems.map((stem) => [stem, { volume: 1, pan: 0, muted: false, solo: false, ...(overrides[stem] ?? {}) }]),
+  ) as MixState;
+}
+
+function makeSession(buffers: Partial<Record<StemName, AudioBuffer>>, duration = 0.01, sampleRate = 1000): SessionData {
+  return {
+    id: 'test',
+    title: 'Test Song / One',
+    subtitle: '',
+    source: 'demo',
+    modelLabel: 'Demo session',
+    duration,
+    sampleRate,
+    bpm: 100,
+    musicalKey: '—',
+    stems: Object.keys(buffers) as StemName[],
+    buffers,
+    peaks: {},
+    createdAt: 0,
+  };
+}
+
+describe('WAV encoder', () => {
+  it('writes a valid 16-bit PCM RIFF header and little-endian samples', () => {
+    const wav = encodeWav([Float32Array.from([0, 0.5, -0.5, 1, -1])], 44100, 16);
+    const view = new DataView(wav.buffer);
+    expect(String.fromCharCode(...wav.slice(0, 4))).toBe('RIFF');
+    expect(String.fromCharCode(...wav.slice(8, 12))).toBe('WAVE');
+    expect(String.fromCharCode(...wav.slice(12, 16))).toBe('fmt ');
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(44100);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(String.fromCharCode(...wav.slice(36, 40))).toBe('data');
+    expect(view.getUint32(40, true)).toBe(10);
+    expect(wav.length).toBe(44 + 10);
+    expect(readInt16(wav, 44)).toBe(0);
+    expect(readInt16(wav, 46)).toBe(Math.round(0.5 * 32767));
+    expect(readInt16(wav, 48)).toBe(Math.round(-0.5 * 32767));
+    expect(readInt16(wav, 50)).toBe(32767);
+    expect(readInt16(wav, 52)).toBe(-32767);
+  });
+
+  it('writes 24-bit PCM with three bytes per sample', () => {
+    const wav = encodeWav([Float32Array.from([0.5, -0.25])], 48000, 24);
+    expect(wav.length).toBe(44 + 6);
+    expect(readInt16(wav, 34)).toBe(24);
+    const sample0 = wav[44] | (wav[45] << 8) | (wav[46] << 16);
+    // 0.5 * 8388607 ≈ 4194304; sign bit is 0
+    expect(sample0).toBe(Math.round(0.5 * 8388607));
+    let sample1 = wav[47] | (wav[48] << 8) | (wav[49] << 16);
+    if (sample1 & 0x800000) sample1 -= 0x1000000;
+    expect(sample1).toBe(Math.round(-0.25 * 8388607));
+  });
+
+  it('writes 32-bit IEEE float WAVs', () => {
+    const wav = encodeWav([Float32Array.from([0.25, -0.75]), Float32Array.from([1.25, -1.25])], 44100, 32);
+    const view = new DataView(wav.buffer);
+    expect(view.getUint16(20, true)).toBe(3); // IEEE float
+    expect(view.getUint16(22, true)).toBe(2);
+    expect(view.getUint16(32, true)).toBe(8); // block align
+    expect(view.getUint16(34, true)).toBe(32);
+    expect(readFloat(wav, 44)).toBeCloseTo(0.25, 6);
+    expect(readFloat(wav, 48)).toBeCloseTo(1.25, 6);
+    expect(readFloat(wav, 52)).toBeCloseTo(-0.75, 6);
+    expect(readFloat(wav, 56)).toBeCloseTo(-1.25, 6);
+  });
+
+  it('rejects channels of different lengths and empty input', () => {
+    expect(() => encodeWav([], 44100, 16)).toThrow(/at least one channel/);
+    expect(() => encodeWav([Float32Array.from([0, 1]), Float32Array.from([0])], 44100, 16)).toThrow(/same frame count/);
+  });
+});
+
+describe('mixdown and stem pack rendering', () => {
+  it('mixes audible stems, respects mute and solo, and normalises when asked', () => {
+    const session = makeSession({
+      drums: fakeBuffer([Array(10).fill(0.2), Array(10).fill(0.2)]),
+      bass: fakeBuffer([Array(10).fill(0.3), Array(10).fill(0.3)]),
+    });
+    const range = { start: 0, end: 0.01 };
+
+    const both = renderMixdown(session, makeMix(), range, 32, false);
+    expect(readFloat(both.bytes, 44)).toBeCloseTo(0.5, 5);
+    expect(readFloat(both.bytes, 48)).toBeCloseTo(0.5, 5);
+
+    const muted = renderMixdown(session, makeMix({ bass: { muted: true } }), range, 32, false);
+    expect(readFloat(muted.bytes, 44)).toBeCloseTo(0.2, 5);
+
+    const solo = renderMixdown(session, makeMix({ bass: { solo: true } }), range, 32, false);
+    expect(readFloat(solo.bytes, 44)).toBeCloseTo(0.3, 5);
+
+    const half = renderMixdown(session, makeMix({ drums: { volume: 0.5 } }), range, 32, false);
+    expect(readFloat(half.bytes, 44)).toBeCloseTo(0.4, 5);
+
+    const panned = renderMixdown(session, makeMix({ bass: { muted: true }, drums: { pan: -1 } }), range, 32, false);
+    expect(readFloat(panned.bytes, 44)).toBeCloseTo(0.2, 5);
+    expect(readFloat(panned.bytes, 48)).toBe(0);
+
+    const quiet = makeSession({ drums: fakeBuffer([Array(10).fill(0.02), Array(10).fill(0.02)]) });
+    const normalised = renderMixdown(quiet, makeMix(), range, 32, true);
+    expect(readFloat(normalised.bytes, 44)).toBeCloseTo(0.891, 3);
+  });
+
+  it('clips samples that exceed full scale for fixed-point output', () => {
+    const session = makeSession({ drums: fakeBuffer([Array(10).fill(2), Array(10).fill(-2)]) });
+    const result = renderMixdown(session, makeMix(), { start: 0, end: 0.01 }, 16, false);
+    expect(readInt16(result.bytes, 44)).toBe(32767);
+    expect(readInt16(result.bytes, 46)).toBe(-32767);
+  });
+
+  it('builds a stem pack ZIP with one WAV per selected stem plus a session-info sheet', () => {
+    const session = makeSession({
+      drums: fakeBuffer([Array(10).fill(0.2), Array(10).fill(0.2)]),
+      bass: fakeBuffer([Array(10).fill(0.3), Array(10).fill(0.3)]),
+    });
+    const pack = renderStemPack(session, makeMix(), ['drums', 'bass'], { start: 0, end: 0.01 }, 16);
+    expect(pack.count).toBe(2);
+    const files = unzipSync(pack.bytes);
+    const names = Object.keys(files).sort();
+    expect(names).toEqual(['Test Song One_bass.wav', 'Test Song One_drums.wav', 'Test Song One_session-info.txt']);
+    const info = new TextDecoder().decode(files['Test Song One_session-info.txt']);
+    expect(info).toContain('DeFormer Studio stem pack');
+    expect(info).toContain('Built-in demo session (synthesized, not DeFormer output)');
+    expect(files['Test Song One_drums.wav'].length).toBe(44 + 10 * 2 * 2);
+    expect(files['Test Song One_bass.wav'].length).toBe(44 + 10 * 2 * 2);
+    // Stem packs ignore mute/solo, keeping fader levels.
+    const pack2 = renderStemPack(session, makeMix({ drums: { muted: true, solo: false } }), ['drums'], { start: 0, end: 0.01 }, 16);
+    const files2 = unzipSync(pack2.bytes);
+    const drumSamples = files2['Test Song One_drums.wav'];
+    const first = new DataView(drumSamples.buffer, drumSamples.byteOffset).getInt16(44, true);
+    expect(first).toBe(Math.round(0.2 * 32767));
+  });
+});
+
+describe('formatting and utility helpers', () => {
+  it('formats time as clock strings', () => {
+    expect(formatTime(0)).toBe('0:00');
+    expect(formatTime(65)).toBe('1:05');
+    expect(formatTime(3661)).toBe('1:01:01');
+    expect(formatTime(12.34, true)).toBe('0:12.3');
+    expect(formatTime(-5)).toBe('0:00');
+  });
+
+  it('formats bytes, gain and semitones', () => {
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(1536)).toBe('1.5 KB');
+    expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB');
+    expect(gainToDb(1)).toBe('0.0 dB');
+    expect(gainToDb(0.5)).toBe('−6.0 dB');
+    expect(gainToDb(0)).toBe('−∞ dB');
+    expect(semitonesToRate(12)).toBeCloseTo(2, 6);
+    expect(semitonesToRate(0)).toBe(1);
+    expect(transposeLabel(0)).toBe('Original key');
+    expect(transposeLabel(-3)).toBe('−3 semitones');
+    expect(transposeLabel(1)).toBe('+1 semitone');
+  });
+
+  it('sanitises file names, clamps numbers and normalises engine URLs', () => {
+    expect(sanitizeFilename('My: Song / Take 2?.wav')).toBe('My Song Take 2');
+    expect(sanitizeFilename('???')).toBe('deformer-session');
+    expect(exportFilename({ title: 'A/B: Test' } as SessionData, 'mixdown')).toBe('A B Test - mixdown.wav');
+    expect(clamp(5, 0, 1)).toBe(1);
+    expect(clamp(-2, 0, 1)).toBe(0);
+    expect(normalizeEngineUrl('127.0.0.1:8765/')).toBe('http://127.0.0.1:8765');
+    expect(normalizeEngineUrl('https://engine.example/')).toBe('https://engine.example');
+    expect(normalizeEngineUrl('   ')).toBe('http://127.0.0.1:8765');
+  });
+
+  it('encodes bytes as base64', () => {
+    expect(bytesToBase64(Uint8Array.from([72, 105, 33]))).toBe('SGkh');
+  });
+});

@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (must match package.json, e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    name: Build Windows installer
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check release tag matches package version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          if ($tag -ne "v$version") {
+            throw "Release tag '$tag' does not match package.json version 'v$version'."
+          }
+          Write-Host "Releasing DeFormer Studio v$version"
+
+      - name: Typecheck, test and build web app
+        run: pnpm check
+
+      - name: Fetch bundled uv
+        run: node scripts/fetch-uv.mjs
+
+      - name: Build NSIS installer
+        run: pnpm tauri build --bundles nsis
+
+      - name: Package installer and checksum
+        id: package
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $built = Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          if (-not $built) { throw 'Tauri did not produce an NSIS installer.' }
+          $outDir = 'release-assets'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $asset = "DeFormer-Studio_${version}_x64-setup.exe"
+          $destination = Join-Path $outDir $asset
+          Copy-Item -LiteralPath $built.FullName -Destination $destination -Force
+          $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLower()
+          "$hash  $asset" | Set-Content -LiteralPath (Join-Path $outDir "$asset.sha256") -Encoding ascii
+          $sizeMb = [math]::Round((Get-Item -LiteralPath $destination).Length / 1MB, 1)
+          "asset=$asset" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "size_mb=$sizeMb" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Packaged $asset ($sizeMb MB, sha256 $hash)"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeFormer-Studio-Windows-Installer
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: DeFormer Studio ${{ inputs.tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          body: |
+            ## DeFormer Studio ${{ inputs.tag || github.ref_name }} for Windows
+
+            Download **`${{ steps.package.outputs.asset }}`**, run it, and launch **DeFormer Studio**.
+
+            The built-in 12-stem demo session works immediately. For your own songs, open **Engine & models** and click **Start engine**: on first run the app installs its private Python 3.12 environment, PyTorch (CUDA 12.8 when an NVIDIA GPU is present, otherwise CPU) and the default **DeFormer-S** checkpoint. This needs an internet connection and downloads several GB one time.
+
+            - Windows 10/11 x64; WebView2 is bootstrapped by the installer if missing
+            - NVIDIA GPU recommended for real separation; CPU inference works but is much slower
+            - Installer size: ${{ steps.package.outputs.size_mb }} MB
+            - SHA-256: `${{ steps.package.outputs.sha256 }}` (also attached as `.sha256`)
+
+            DeFormer code and weights are CC-BY-NC 4.0 (non-commercial). DeFormer Studio is an independent, unofficial interface and is not affiliated with or endorsed by Meta. Only process audio you have the right to use.
+          files: |
+            release-assets/${{ steps.package.outputs.asset }}
+            release-assets/${{ steps.package.outputs.asset }}.sha256
