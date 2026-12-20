@@ -25,7 +25,7 @@ An NVIDIA GPU with 10 GB+ VRAM is strongly recommended for real separation; CPU 
 
 ## What you get
 
-The interface is a **DeFormer DM-12**: a pale-putty, twelve-channel tabletop de-mixer with graphite hardware keys, a recessed scope screen and five hardware mode keys — **Load, Mix, Takes, Engine, Manual**.
+The interface is a **DeFormer DM-12**: a pale celadon, twelve-channel tabletop de-mixer with deep petrol hardware keys, signal-red accents, a recessed scope screen and five hardware mode keys — **Load, Mix, Takes, Engine, Manual**.
 
 - **Load face** — the input bay: drop a song on the platter (or tap it), **Load demo** / **Choose a file**, a signal map showing one stereo mix fanning out into twelve labelled traces, the checkpoint module (four model keys + readout), the local engine module (status, input → windows → stems flow, overlap/batch keys, **Separate 12 stems**), and the “Twelve, not four.” well with twelve keep toggles.
 - **Built-in 12-stem demo session** — “Twelvefold Drive”, a 20-second original piece synthesized in the browser. It uses the same buffers, waveforms, transport, mixer and export code as a real separation, so the whole app works with zero setup. Demo sessions are always tagged **Demo edition** on the scope.

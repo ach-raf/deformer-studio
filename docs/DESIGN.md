@@ -50,9 +50,9 @@ checkpoint picker, saved takes, setup docs.
 2. **A studio you can try in one click.** The built-in 12-stem demo session works with no model, no account, no GPU.
 3. **Honest local-first architecture.** Real DeFormer runs in a small FastAPI engine on `127.0.0.1`; the same web UI
    runs in a browser or inside Tauri, and Tauri can launch the engine for you.
-4. **Looks like a studio instrument, not a SaaS dashboard.** A pale-putty twelve-channel tabletop de-mixer — the
-   **DeFormer DM-12** — with graphite hardware keycaps, inset wells, a recessed deep-blue scope screen and signal
-   orange. Depth comes from real elevation layers (raised body, sunken wells, recessed screen, keys that sink when
+4. **Looks like a studio instrument, not a SaaS dashboard.** A pale-celadon twelve-channel tabletop de-mixer — the
+   **DeFormer DM-12** — with deep petrol keycaps, inset wells, a recessed petrol-black scope screen and signal-red
+   keys. Depth comes from real elevation layers (raised body, sunken wells, recessed screen, keys that sink when
    pressed), not from flat cards.
 
 ## 4. Experience design — DeFormer DM-12
@@ -61,18 +61,20 @@ The direction is **DM-12**, a twelve-channel tabletop de-mixer. Form comes from 
 into twelve outputs, so the interface is one device with twelve strips and five hardware mode keys, not a web page
 with tabs. Mockups and the direction record live in `design-mockups/` (gitignored).
 
-- **Kind:** tabletop hardware instrument. Every surface is a layer — dark studio desk → pale putty device body
-  (raised, with a bottom edge) → inset wells → recessed deep-navy scope screen → raised graphite keycaps and fader
-  caps that sink into the body when pressed.
-- **Palette:** desk `oklch(0.205 0.013 258)`, putty body `oklch(0.845 0.013 98)`, inset well `oklch(0.785 0.012 98)`,
-  strip `oklch(0.875 0.011 98)`, graphite keys `oklch(0.275 0.011 258)`, ink text `oklch(0.215 0.009 258)`,
-  signal orange `oklch(0.69 0.205 41)` for primary keys and pressed LEDs, mint (`oklch(0.82 0.16 152)`) for online /
-  loop / accent LEDs, amber for busy states; scope screen `oklch(0.155 0.022 255)` with cream traces. The twelve
-  stem colours live on strip caps, the legend and the signal map.
+- **Kind:** tabletop hardware instrument. Every surface is a layer — dark studio desk → pale celadon device body
+  (raised, with a bottom edge) → inset wells → recessed petrol-black scope screen → raised deep-petrol keycaps and
+  fader caps that sink into the body when pressed.
+- **Palette — Celadon / Signal Red:** desk `oklch(0.205 0.023 205)`, celadon body `oklch(0.845 0.029 172)`, inset
+  well `oklch(0.785 0.026 172)`, strip `oklch(0.875 0.024 172)`, petrol keys `oklch(0.275 0.02 205)`, ink text
+  `oklch(0.215 0.016 205)`, signal red `oklch(0.57 0.221 27)` for primary keys and pressed LEDs, mint
+  (`oklch(0.82 0.16 155)`) for online / loop LEDs, amber `oklch(0.82 0.15 80)` for busy states; scope screen
+  `oklch(0.155 0.04 205)` with chalk traces `oklch(0.935 0.04 172)`. The twelve stem colours live on strip caps, the
+  legend and the signal map. CSS tokens: `--signal`, `--signal-hi`, `--chalk`, `--mint`, `--amber`; keycap class
+  modifier `.signal`.
 - **Type:** **Barlow Condensed** (700–800) for keycaps, strip caps and section headings, **Barlow** for UI copy,
   **IBM Plex Mono** for readouts, scope labels and small print — all self-hosted via Fontsource.
-- **Brand mark:** dark rounded square `#26282c` with twelve cream radial ticks `#f1ede2` around an orange hub
-  `#ff5a1f`; the same geometry drives `public/favicon.svg` and the Tauri app icons.
+- **Brand mark:** dark petrol rounded square `#11333a` with twelve chalk radial ticks `#f1f6f4` around a signal-red
+  hub `#e02b20`; the same geometry drives `public/favicon.svg` and the Tauri app icons.
 - **Navigation:** one device top with the `DEFORMER DM-12` plate, engine host readout and five hardware mode keys —
   **Load, Mix, Takes, Engine, Manual** — with an LED on the active face. The Engine key LED doubles as a live engine
   lamp (mint online, amber starting/checking, red offline).
@@ -91,7 +93,7 @@ with tabs. Mockups and the direction record live in `design-mockups/` (gitignore
   licence), **Manual** (three moves, first five minutes, transport/loop/click definitions, exports, shortcuts,
   DeFormer notes and twelve-stem glossary).
 - **Dialogs:** the output bay (mixdown / stem pack ZIP, 16/24/32-bit, whole song or loop, normalise) and the engine
-  setup dialog share the putty hardware-dialog style over a dimmed scrim.
+  setup dialog share the celadon hardware-dialog style over a dimmed scrim.
 - **Motion:** keys lose their bottom edge and sink 2–3 px on press; live meter bars and the demo progress readout
   animate; processing slots pulse as they light. All motion is disabled under `prefers-reduced-motion`.
 - **Responsive:** desktop pins the device to the viewport (760–920 px tall). ≤1080 px the device grows with the page
