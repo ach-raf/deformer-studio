@@ -95,6 +95,10 @@ export function ScopeWave({
     const safeDuration = Math.max(0.001, duration);
     const xOf = (time: number) => clamp((time / safeDuration) * w, 0, w);
     const mid = h / 2;
+    // Loop handles and playhead follow the palette tokens, not hard-coded colours.
+    const scopeStyles = getComputedStyle(canvas);
+    const signalColor = scopeStyles.getPropertyValue('--signal').trim() || '#e02b20';
+    const chalkColor = scopeStyles.getPropertyValue('--chalk').trim() || '#f1f6f4';
 
     if (peaks && peaks.max.length > 0) {
       const count = peaks.max.length;
@@ -125,10 +129,12 @@ export function ScopeWave({
       }
       ctx.globalAlpha = 1;
     } else {
-      ctx.fillStyle = 'rgba(241,237,226,0.55)';
+      ctx.fillStyle = chalkColor;
+      ctx.globalAlpha = 0.55;
       ctx.font = '500 11px "IBM Plex Mono", Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.fillText('No audio buffer for this stem', w / 2, mid + 4);
+      ctx.globalAlpha = 1;
     }
 
     const region = dragLoop ?? (loopEnabled ? { start: loopStart, end: loopEnd } : null);
@@ -138,9 +144,11 @@ export function ScopeWave({
       ctx.fillStyle = 'rgba(8,10,16,0.5)';
       if (lx > 0) ctx.fillRect(0, 0, lx, h);
       if (rx < w) ctx.fillRect(rx, 0, w - rx, h);
-      ctx.fillStyle = 'rgba(241,237,226,0.06)';
+      ctx.globalAlpha = 0.06;
+      ctx.fillStyle = chalkColor;
       ctx.fillRect(lx, 0, Math.max(0, rx - lx), h);
-      ctx.fillStyle = '#ff5a1f';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = signalColor;
       ctx.fillRect(Math.round(lx) - 1, 0, 2, h);
       ctx.fillRect(Math.round(rx) - 1, 0, 2, h);
     }
@@ -148,7 +156,7 @@ export function ScopeWave({
     const px = Math.round(xOf(clamp(position, 0, safeDuration)));
     ctx.fillStyle = 'rgba(6,8,14,0.55)';
     ctx.fillRect(px - 2.5, 0, 5, h);
-    ctx.fillStyle = '#f6f2e8';
+    ctx.fillStyle = chalkColor;
     ctx.fillRect(px - 1, 0, 2, h);
     ctx.beginPath();
     ctx.moveTo(px - 5.5, 0);

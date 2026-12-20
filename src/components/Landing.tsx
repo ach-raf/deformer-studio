@@ -144,7 +144,7 @@ export function Landing({
             <circle cx="120" cy="120" r="92" fill="none" stroke="rgba(255,255,255,.08)" strokeWidth="1.5" strokeDasharray="3 5" />
             <circle cx="120" cy="120" r="70" fill="none" stroke="rgba(255,255,255,.07)" strokeWidth="1.5" />
             <circle cx="120" cy="120" r="48" fill="none" stroke="rgba(255,255,255,.1)" strokeWidth="1.5" />
-            <g stroke="#f1ede2" strokeWidth="2" strokeLinecap="round" opacity=".55">
+            <g stroke="#f1f6f4" strokeWidth="2" strokeLinecap="round" opacity=".55">
               {PLATTER_TICKS.map((angle) => (
                 <line key={angle} x1="120" y1="8" x2="120" y2="17" transform={angle === 0 ? undefined : `rotate(${angle} 120 120)`} />
               ))}
@@ -161,7 +161,7 @@ export function Landing({
         <div className="load-actions">
           <button
             type="button"
-            className="hkey orange"
+            className="hkey signal"
             onClick={onOpenDemo}
             disabled={!!demoLoading}
             aria-busy={!!demoLoading}

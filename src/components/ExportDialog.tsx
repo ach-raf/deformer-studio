@@ -33,7 +33,7 @@ function bytesPerSample(depth: WavBitDepth): number {
   return depth === 16 ? 2 : depth === 24 ? 3 : 4;
 }
 
-/** The DM-12 output bay: a putty hardware dialog for the mixdown or a stem-pack ZIP. */
+/** The DM-12 output bay: a celadon hardware dialog for the mixdown or a stem-pack ZIP. */
 export function ExportDialog({ open, onClose, session, mix, loop, defaultBitDepth, defaultNormalize, onToast }: Props) {
   const [scope, setScope] = useState<'mix' | 'stems'>('mix');
   const [bitDepth, setBitDepth] = useState<WavBitDepth>(defaultBitDepth);
@@ -348,7 +348,7 @@ export function ExportDialog({ open, onClose, session, mix, loop, defaultBitDept
             <button type="button" className="hkey" onClick={onClose} disabled={busy}>
               Cancel
             </button>
-            <button type="button" className="hkey orange btn-export" onClick={handleExport} disabled={exportDisabled}>
+            <button type="button" className="hkey signal btn-export" onClick={handleExport} disabled={exportDisabled}>
               {busy ? (
                 <LoaderCircle size={15} className="spin" aria-hidden="true" />
               ) : scope === 'mix' ? (

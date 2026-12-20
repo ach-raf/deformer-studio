@@ -81,7 +81,7 @@ export function LibraryView({
             {loading ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
             {loading ? 'Refreshing…' : 'Refresh'}
           </button>
-          <button type="button" className="hkey sm orange" onClick={onOpenDemo}>
+          <button type="button" className="hkey sm signal" onClick={onOpenDemo}>
             <CirclePlay size={14} aria-hidden="true" /> Open demo
           </button>
         </div>
@@ -116,7 +116,7 @@ export function LibraryView({
             <button type="button" className="hkey sm" onClick={onGoModels}>
               Engine setup
             </button>
-            <button type="button" className="hkey sm orange" onClick={onOpenDemo}>
+            <button type="button" className="hkey sm signal" onClick={onOpenDemo}>
               <CirclePlay size={14} aria-hidden="true" /> Open DM-12 demo
             </button>
           </div>

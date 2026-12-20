@@ -9,7 +9,7 @@ interface Props extends EngineSetupProps {
   onOpenModels: () => void;
 }
 
-/** Putty hardware dialog used when a separation needs the local engine to be started. */
+/** Celadon hardware dialog used when a separation needs the local engine to be started. */
 export function EngineModal({ open, onClose, onOpenDemo, onOpenModels, ...setup }: Props) {
   useEffect(() => {
     if (!open) return;
@@ -60,7 +60,7 @@ export function EngineModal({ open, onClose, onOpenDemo, onOpenModels, ...setup 
           </button>
           <button
             type="button"
-            className="hkey orange"
+            className="hkey signal"
             onClick={() => {
               onClose();
               onOpenDemo();

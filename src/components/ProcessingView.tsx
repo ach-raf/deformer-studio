@@ -108,7 +108,7 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
             <button type="button" className="hkey" onClick={onOpenEngine}>
               Open engine setup
             </button>
-            <button type="button" className="hkey orange" onClick={onDismiss}>
+            <button type="button" className="hkey signal" onClick={onDismiss}>
               {backLabel}
             </button>
           </div>
@@ -120,7 +120,7 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
             <p>Your previous session is still here, and you can start another separation whenever you like.</p>
           </div>
           <div className="proc-actions">
-            <button type="button" className="hkey orange" onClick={onDismiss}>
+            <button type="button" className="hkey signal" onClick={onDismiss}>
               {backLabel}
             </button>
           </div>

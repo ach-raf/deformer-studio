@@ -35,7 +35,7 @@ export function TransportControls({
         </button>
         <button
           type="button"
-          className="hkey orange play"
+          className="hkey signal play"
           onClick={onPlayPause}
           aria-pressed={playing}
           aria-label={playing ? 'Pause' : 'Play'}

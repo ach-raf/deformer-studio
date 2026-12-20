@@ -595,7 +595,7 @@ export default function App() {
                       <h2>Nothing on the platter yet.</h2>
                       <p>Load the built-in demo or separate a song from the Load face. The twelve strips, the scope and the practice rail appear here.</p>
                       <div className="row">
-                        <button type="button" className="hkey sm orange" onClick={() => void openDemo()} disabled={!!demoLoading}>
+                        <button type="button" className="hkey sm signal" onClick={() => void openDemo()} disabled={!!demoLoading}>
                           Load demo
                         </button>
                         <button type="button" className="hkey sm" onClick={() => setView('load')}>
