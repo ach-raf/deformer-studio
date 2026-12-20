@@ -8,7 +8,7 @@ A local-first **12-stem music workstation** for Meta's [DeFormer](https://github
 
 One finished stereo song goes in. Twelve instrument families come out: **drums, bass, vocals, piano, acoustic guitar, electric guitar, wind, pitched percussion, keys, sitar, SFX and strings**. Then you mix, solo, loop, slow down, transpose and export — all without an account or a cloud queue.
 
-![DeFormer Studio](docs/screenshots/landing.png)
+![DeFormer DM-12 — Load face](docs/screenshots/landing.png)
 
 > DeFormer Studio is an independent, unofficial interface. It is not affiliated with or endorsed by Meta. DeFormer code and weights are CC-BY-NC 4.0 (non-commercial); this repository ships no weights.
 
@@ -18,25 +18,28 @@ One finished stereo song goes in. Twelve instrument families come out: **drums, 
 
 1. Run `DeFormer-Studio_<version>_x64-setup.exe` and launch **DeFormer Studio**.
 2. The built-in **Twelvefold Drive** demo works immediately, offline, with the full mixer, practice tools and export.
-3. For your own songs, open **Engine & models** and click **Start engine**. On first run the app downloads a private Python 3.12 environment, PyTorch (CUDA 12.8 when an NVIDIA GPU is detected, otherwise CPU), the engine stack and the default **DeFormer-S** checkpoint (several GB on NVIDIA, less on CPU; internet required, one time) into `%LOCALAPPDATA%\studio.deformer.desktop\engine`. No admin rights are needed.
-4. Import a WAV, FLAC, OGG, MP3, M4A or supported video file and separate.
+3. For your own songs, press the **Engine** mode key and click **Start engine**. On first run the app downloads a private Python 3.12 environment, PyTorch (CUDA 12.8 when an NVIDIA GPU is detected, otherwise CPU), the engine stack and the default **DeFormer-S** checkpoint (several GB on NVIDIA, less on CPU; internet required, one time) into `%LOCALAPPDATA%\studio.deformer.desktop\engine`. No admin rights are needed.
+4. On the **Load** face, drop a WAV, FLAC, OGG, MP3, M4A or supported video file on the platter — or press **Choose a file** / **Separate 12 stems** — and the separation starts on the local engine.
 
 An NVIDIA GPU with 10 GB+ VRAM is strongly recommended for real separation; CPU inference works but is much slower. Windows 10/11 x64 is required (the installer bootstraps WebView2 if it is missing). Each release includes a `.sha256` checksum next to the installer.
 
 ## What you get
 
-- **Studio landing** — editorial hero, drag-and-drop import, local engine bay, model/overlap/batch/stem choices.
-- **Built-in 12-stem demo session** — “Twelvefold Drive”, a 20-second original piece synthesized in the browser. It uses the same buffers, waveforms, transport, mixer and export code as a real separation, so the whole app works with zero setup. Demo sessions are always labeled as demo.
-- **Real DeFormer engine** — a small FastAPI service on `127.0.0.1:8765` that runs the official DeFormer checkpoints (`S`, `M`, `paper`, `paper+adv`) on CUDA or CPU, with progress, cancellation, job history and persistence.
-- **DAW-style mixer** — twelve color-coded lanes with real waveform peaks, click/drag seeking, Mute/Solo, volume faders, pan, live level meters and a quick single-stem WAV download on every channel.
-- **Practice tools** — loop region (drag across the ruler or press “2 bars”), tape speed 0.50×–1.25×, transpose ±7 semitones, click track with editable BPM, keyboard shortcuts.
-- **Listening presets** — Full mix, Rhythm section, Band, Cinematic, Voice + strings.
-- **Export** — mixdown WAV or a stem-pack ZIP, 16-bit PCM / 24-bit PCM / 32-bit float, full session or loop region, optional −1 dBFS mixdown normalization. Native Save dialog in Tauri; regular download on the web.
-- **Library** — reopen or delete finished engine jobs without re-running the model.
-- **Models** — compare checkpoints with the numbers from Meta's model card, pick your default, manage engine connection and setup.
-- **Field guide** — plain-language explanations of every control, stem glossary, shortcuts, model facts and sources.
+The interface is a **DeFormer DM-12**: a pale-putty, twelve-channel tabletop de-mixer with graphite hardware keys, a recessed scope screen and five hardware mode keys — **Load, Mix, Takes, Engine, Manual**.
 
-![DeFormer Studio mixer](docs/screenshots/studio.png)
+- **Load face** — the input bay: drop a song on the platter (or tap it), **Load demo** / **Choose a file**, a signal map showing one stereo mix fanning out into twelve labelled traces, the checkpoint module (four model keys + readout), the local engine module (status, input → windows → stems flow, overlap/batch keys, **Separate 12 stems**), and the “Twelve, not four.” well with twelve keep toggles.
+- **Built-in 12-stem demo session** — “Twelvefold Drive”, a 20-second original piece synthesized in the browser. It uses the same buffers, waveforms, transport, mixer and export code as a real separation, so the whole app works with zero setup. Demo sessions are always tagged **Demo edition** on the scope.
+- **Real DeFormer engine** — a small FastAPI service on `127.0.0.1:8765` that runs the official DeFormer checkpoints (`S`, `M`, `paper`, `paper+adv`) on CUDA or CPU, with progress, cancellation, job history and persistence. The Engine key LED doubles as an engine lamp (mint online, amber busy, red offline).
+- **Twelve-strip mixer (Mix face)** — a recessed scope with the focused stem's real waveform peaks (click to seek, drag across to set a loop, master VU), transport keys, scene keys, twelve vertical channel strips (colour cap focuses the scope; fader, LED meter, dB readout, pan, Mute/Solo, quick single-stem WAV take) and a practice rail.
+- **Practice tools** — loop region (drag across the scope wave, the Loop key, or “2 bars”), tape speed 0.50×–1.25×, transpose ±7 semitones, click track with editable BPM, keyboard shortcuts.
+- **Listening scenes** — Full mix, Rhythm, Band, Cinematic, Voice + strings, plus a Custom chip when you solo by hand.
+- **Export** — the output bay: mixdown WAV or a stem-pack ZIP, 16-bit PCM / 24-bit PCM / 32-bit float, whole song or loop region, optional −1 dBFS mixdown normalization. Native Save dialog in Tauri; regular download on the web.
+- **Takes** — saved separations from the local engine: reopen in Mix or delete without re-running the model; the demo card is always there.
+- **Engine** — compare the four checkpoints with the numbers from Meta's model card, pick the default, manage the engine connection and URL, and read the sources under the hood.
+- **Manual** — three moves, the first five minutes, transport/export details, keyboard shortcuts, the twelve-stem glossary and DeFormer facts.
+- **Working state** — a running separation takes over the Mix face with a recessed progress scope, the twelve stem slots filling as windows finish, and honest timing notes.
+
+![DeFormer DM-12 — Mix face](docs/screenshots/studio.png)
 
 ## Run from source (web + demo, no model needed)
 
@@ -48,7 +51,7 @@ pnpm dev
 # open http://127.0.0.1:1420
 ```
 
-Click **Open demo session**. That is the entire setup. The engine pill says “Demo mode · engine offline” until you start the local engine.
+Press **Load demo** on the Load face. That is the entire setup. The Engine key LED and the local engine module read offline until you start the engine on the Engine face.
 
 ## Real separation from source
 
@@ -70,7 +73,7 @@ bash scripts/setup-engine.sh              # installs deformer_s.pt
 pnpm engine
 ```
 
-Then refresh the app (or press **Recheck**). The status pill turns green. Pick a model in the **Engine bay**, drop a song into Studio, and watch the progress view while DeFormer works through its 4-second windows.
+Then press **Recheck connection** on the **Engine** face (or refresh the app). The status pill and the Engine key LED turn green. Pick a checkpoint and stems to keep on the **Load** face, drop a song on the platter, and watch the working state on the **Mix** face while DeFormer works through its 4-second windows.
 
 Use `-Cpu` on Windows (or pass `--cpu` / set `DEFORMER_CPU=1` on Unix) for a CPU-only PyTorch build. Install more checkpoints any time with `pwsh -File scripts/setup-engine.ps1 -Model deformer_m.pt -SkipVenv` or by running the setup script again. Checkpoint URLs and SHA-256 checksums live in [`engine/checkpoints.json`](engine/checkpoints.json).
 
@@ -153,7 +156,7 @@ pnpm build                       # static site in dist/
 The demo session, mixer and exports are fully client-side. For real separation from a hosted page, users run the local engine and you either:
 
 1. bake your default engine URL with `VITE_DEFORMER_ENGINE_URL` and allow your site's origin on the engine with `DEFORMER_ALLOWED_ORIGINS=https://your.app`, or
-2. let them set the engine URL from **Models → Engine URL** (stored in `localStorage`).
+2. let them set the engine URL from **Engine → Engine URL** (stored in `localStorage`).
 
 The engine has no authentication and binds localhost only. Treat it as a local helper, not an internet-facing API.
 
@@ -173,7 +176,7 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs typecheck, unit
 
 ```
 React + Vite (src/)
-  views: Landing · Studio · Library · Models · Field guide
+  faces: Load · Mix · Takes · Engine · Manual (DM-12 device shell + service panels)
   AudioEngine (Web Audio, 12 buses, transport, native-loop sync, click)
   demoSession (OfflineAudioContext synth) · waveform peaks · WAV/ZIP export
   EngineClient (upload progress via XHR, polling, stem download)
@@ -227,13 +230,14 @@ We looked at Moises, LALAL.AI, UVR6, StemDeck, StemCut and AudioShake/StemRoller
 - **LALAL.AI** offers wide format support, previews, a network picker, and a desktop app, billed in processing minutes/credits.
 - **UVR6** is the free local engineering tool: model downloads, ensembles, a CLI, audio tools, themes.
 - **StemDeck / StemCut** show the appetite for local-first, no-account tools with a DAW-style practice mixer and DAW-pack export.
-- **Gap:** nobody gives DeFormer's 12 stems a first-class, inviting home. DeFormer Studio does: 12 lanes with waveform/mixer/practice tools, an instant playable demo, a local engine with zero accounts, and honest labeling of what is (and isn't) DeFormer output.
+- **Gap:** nobody gives DeFormer's 12 stems a first-class, inviting home. DeFormer Studio does: twelve channel strips with a focused-stem scope and practice tools, an instant playable demo, a local engine with zero accounts, and honest labeling of what is (and isn't) DeFormer output.
 
 ## Project layout
 
 ```
 src/                 React + TypeScript app
-  components/        Landing, SignalMap, EngineBay, Studio, TrackRow, LaneCanvas, TransportBar, ExportDialog, ...
+  components/        TopBar, Landing, SignalMap, EngineBay, Studio, ChannelStrip, ScopeWave, TransportBar,
+                     ProcessingView, ExportDialog, ModelsView, LibraryView, GuideView, EngineModal, ...
   lib/               audioEngine, demoSession, wav, engineClient, storage, tauri, format, waveform
   data/stems.ts      Stem metadata, colors, presets, model catalog
   styles.css         Design tokens + all component styles (responsive)
@@ -258,11 +262,11 @@ engine/.venv/Scripts/python.exe scripts/benchmark_engine.py   # per-window time 
 cd src-tauri && cargo check
 ```
 
-`pnpm smoke` opens the built-in demo, plays, mutes, solos, loops, transposes, seeks, exports both a mixdown WAV and a stem-pack ZIP, checks Library/Models/Guide, and validates there is no horizontal overflow at 390 px and 768 px.
+`pnpm smoke` walks every DM-12 face: Load (platter, signal map, checkpoint/engine keys, stem toggles, drag veil, MIX refusal), Mix (click-seek and drag-loop on the scope, play/pause, focus, solo/mute, scene keys, fader keyboard + double-click reset, practice rail, quick stem take), the output bay (mixdown WAV + 2-stem ZIP downloads), Takes, Engine, Manual, the offline engine dialog, a mocked online engine (online Load/Engine/Takes, a running separation and its cancellation) and horizontal-overflow checks at 390 px and 768 px.
 
 ## Known limits & next steps
 
-- **Tape speed is not pitch-preserving.** Speed and transpose both change `playbackRate`; the UI says “pitch follows” and the guide explains it. True time-stretch is future work.
+- **Tape speed is not pitch-preserving.** Speed and transpose both change `playbackRate`; the Manual explains that speed follows the tape rule. True time-stretch is future work.
 - BPM is manual for real songs (96 BPM demo preset; 100 BPM default for real jobs). Tempo/key/chord detection, MIDI export, recording and karaoke are not included.
 - 32-bit float export keeps samples above 0 dBFS; 16/24-bit exports clip at full scale unless “Normalize mixdown” is enabled.
 - Long songs are held decoded in memory for instant mixing; very long tracks use lots of RAM.

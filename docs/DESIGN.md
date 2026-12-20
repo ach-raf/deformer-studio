@@ -1,6 +1,6 @@
 # DeFormer Studio — product brief, research, and design
 
-Design notes for the v0.1 release · 2026-12-20
+Design notes for the v0.1 release · 2026-12-20 · updated for the DeFormer DM-12 redesign
 
 ## 1. What we are building
 
@@ -17,7 +17,7 @@ Two ways to run it:
 | Works offline | Yes, once the web app is loaded | Yes, model + engine live on your machine |
 | Privacy | Nothing leaves the browser | Audio is posted only to `127.0.0.1` |
 
-The app never pretends demo playback is DeFormer output. A demo badge is always visible on demo sessions.
+The app never pretends demo playback is DeFormer output. A **Demo edition** tag is always visible in the MIX scope while a demo session is open.
 
 ## 2. What DeFormer actually gives us
 
@@ -41,43 +41,68 @@ The app never pretends demo playback is DeFormer output. A demo badge is always 
 | **StemCut** | Musician-first copy, clear 3-step flow, DAW pack export, karaoke presets | 4–6 stems, macOS-first |
 | **AudioShake / StemRoller** | Batch workflow, fast cloud or local stems | Less emphasis on an inviting in-app listening/practice experience |
 
-**Table stakes we ship:** drag-drop import, progress with real status, 12 waveform lanes, per-stem mute/solo/volume/pan,
-loop region, speed + transpose, metronome, session presets, mixdown and stems export, model picker, library, setup docs.
+**Table stakes we ship:** drag-drop import, progress with real status, twelve channel strips with a focused-stem scope,
+per-stem mute/solo/volume/pan, loop region, speed + transpose, metronome, listening scenes, mixdown and stems export,
+checkpoint picker, saved takes, setup docs.
 
 **Differentiators:**
-1. **Twelve lanes, not "other".** Every DeFormer stem gets its own color, icon, description, lane, and export.
+1. **Twelve strips, not "other".** Every DeFormer stem gets its own colour cap, code, strip, scope trace and export.
 2. **A studio you can try in one click.** The built-in 12-stem demo session works with no model, no account, no GPU.
 3. **Honest local-first architecture.** Real DeFormer runs in a small FastAPI engine on `127.0.0.1`; the same web UI
    runs in a browser or inside Tauri, and Tauri can launch the engine for you.
-4. **Looks like a studio instrument, not a SaaS dashboard.** Warm bone paper and ink hairlines with an ultramarine
-   signal colour; the transport, mixer and signal map are a dark hardware console slab; expanded display type,
-   hard-edged controls, real waveform data.
+4. **Looks like a studio instrument, not a SaaS dashboard.** A pale-putty twelve-channel tabletop de-mixer — the
+   **DeFormer DM-12** — with graphite hardware keycaps, inset wells, a recessed deep-blue scope screen and signal
+   orange. Depth comes from real elevation layers (raised body, sunken wells, recessed screen, keys that sink when
+   pressed), not from flat cards.
 
-## 4. Experience design
+## 4. Experience design — DeFormer DM-12
 
-- **Kind:** music production tool. "Paper & console": light, warm bone-paper chrome around near-black hardware
-  console slabs (transport, mixer, signal map, processing readout).
-- **Palette:** paper `#ece6d8`, raised sheet `#f5f1e6`, ink `#14130e`, muted `#67624f`, hairline rules at 18% ink;
-  signal blue `#1f35e0` for primary actions and links, live chartreuse `#d9f43f` for engaged/playing states; console
-  slab `#15140f` with cream text `#efe9d9`; semantic green/amber/red for status; 12-hue stem spectrum kept for stems.
-  Hard 1.5px ink borders, 2px radii, offset block shadows instead of glows and gradients.
-- **Type:** Archivo Variable at expanded widths for display headings, IBM Plex Sans variable for UI, IBM Plex Mono
-  for labels and timecode — all self-hosted via Fontsource.
-- **Navigation:** single top masthead with the wordmark, numbered tabs (Studio, Library, Models, Field guide), engine
-  status readout and Import audio; collapses to a fixed bottom tab bar at 1040px and below.
-- **Pre-session Studio:** editorial hero, big drop zone, "Open demo session", engine bay with model/quality controls.
-- **Studio:** session header → transport & practice strip → DAW grid (channel controls left, 12 waveform lanes right).
-  Waveforms are canvas-rendered from actual decoded audio peaks; playhead is a separate overlay canvas.
-- **Export dialog:** mixdown or stem pack (zip), WAV 16/24-bit or 32-bit float, full track or loop region.
-- **Engine offline path:** explains what is needed and offers copyable setup commands; demo stays available.
-- **Motion:** entrance rise on load, hover lift with offset block shadows on primary controls, animated live meters
-  and waveform lanes, segmented LED-style progress and master meter. Respect `prefers-reduced-motion`.
+The direction is **DM-12**, a twelve-channel tabletop de-mixer. Form comes from the content: DeFormer turns one song
+into twelve outputs, so the interface is one device with twelve strips and five hardware mode keys, not a web page
+with tabs. Mockups and the direction record live in `design-mockups/` (gitignored).
+
+- **Kind:** tabletop hardware instrument. Every surface is a layer — dark studio desk → pale putty device body
+  (raised, with a bottom edge) → inset wells → recessed deep-navy scope screen → raised graphite keycaps and fader
+  caps that sink into the body when pressed.
+- **Palette:** desk `oklch(0.205 0.013 258)`, putty body `oklch(0.845 0.013 98)`, inset well `oklch(0.785 0.012 98)`,
+  strip `oklch(0.875 0.011 98)`, graphite keys `oklch(0.275 0.011 258)`, ink text `oklch(0.215 0.009 258)`,
+  signal orange `oklch(0.69 0.205 41)` for primary keys and pressed LEDs, mint (`oklch(0.82 0.16 152)`) for online /
+  loop / accent LEDs, amber for busy states; scope screen `oklch(0.155 0.022 255)` with cream traces. The twelve
+  stem colours live on strip caps, the legend and the signal map.
+- **Type:** **Barlow Condensed** (700–800) for keycaps, strip caps and section headings, **Barlow** for UI copy,
+  **IBM Plex Mono** for readouts, scope labels and small print — all self-hosted via Fontsource.
+- **Brand mark:** dark rounded square `#26282c` with twelve cream radial ticks `#f1ede2` around an orange hub
+  `#ff5a1f`; the same geometry drives `public/favicon.svg` and the Tauri app icons.
+- **Navigation:** one device top with the `DEFORMER DM-12` plate, engine host readout and five hardware mode keys —
+  **Load, Mix, Takes, Engine, Manual** — with an LED on the active face. The Engine key LED doubles as a live engine
+  lamp (mint online, amber starting/checking, red offline).
+- **LOAD face:** input bay with platter (tap to choose or drop a file on it), **Load demo** and **Choose a file**
+  keys; signal-map scope with one mix fanning into twelve labelled traces; checkpoint module (four model keys plus
+  cSDR/params/download readout); local engine module (status, input → windows → 12 stems flow, overlap and batch
+  keys, **Separate 12 stems**); and the “Twelve, not four.” well with twelve keep toggles (All 12) and four facts.
+- **MIX face:** recessed scope (timecode / session meta, focused-stem bar waveform drawn from real decoded peaks,
+  master VU) → control row (rewind, Play/Pause, Loop, scene keys, Export) → twelve vertical channel strips (colour
+  cap focuses the scope; vertical fader, LED meter, dB readout, pan, M/S keys, quick stem take) → practice rail
+  (loop 2 bars / Clear, speed, transpose, click + BPM). Clicking the scope seeks; dragging ≥6 px sets a loop.
+- **Working state:** a separation takes over the MIX face with a recessed progress scope, twelve stem slots that
+  light as windows finish, and honest copy about window timing; errors and cancellation stay on the same face.
+- **Service panels:** **Takes** (summary tiles, demo card, saved jobs with reopen/delete, offline empty state),
+  **Engine** (four checkpoint rows, engine setup block, Engine URL form, three explainer cards, sources and
+  licence), **Manual** (three moves, first five minutes, transport/loop/click definitions, exports, shortcuts,
+  DeFormer notes and twelve-stem glossary).
+- **Dialogs:** the output bay (mixdown / stem pack ZIP, 16/24/32-bit, whole song or loop, normalise) and the engine
+  setup dialog share the putty hardware-dialog style over a dimmed scrim.
+- **Motion:** keys lose their bottom edge and sink 2–3 px on press; live meter bars and the demo progress readout
+  animate; processing slots pulse as they light. All motion is disabled under `prefers-reduced-motion`.
+- **Responsive:** desktop pins the device to the viewport (760–920 px tall). ≤1080 px the device grows with the page
+  and strips become a horizontal snap scroller; ≤720 px modules stack; ≤380 px mode keys wrap. Verified 0 px
+  horizontal overflow from 320 to 1440 px across every face and dialog.
 
 ## 5. Architecture
 
 ```
 ┌──────────────────────── React + Vite (src/) ─────────────────────────┐
-│ views: Landing / Studio / Library / Models / Guide                    │
+│ faces: Load / Mix / Takes / Engine / Manual (DM-12 device shell)      │
 │ audio: AudioEngine (Web Audio, 12 buses, transport, loop, click)      │
 │        demoSession (OfflineAudioContext synth) · waveform peaks       │
 │        export (WAV encoder + fflate zip)                              │

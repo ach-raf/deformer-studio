@@ -31,7 +31,7 @@ DeFormer Studio builds on work by others. This file summarizes the main componen
 | Rust crates (serde, base64, etc.) | Desktop shell | MIT / Apache-2.0 |
 | fflate | ZIP stem packs | MIT |
 | lucide-react | UI icons | ISC |
-| Fontsource fonts: Archivo Variable, IBM Plex Sans Variable, IBM Plex Mono | Self-hosted UI typography | SIL Open Font License 1.1 |
+| Fontsource fonts: Barlow Condensed, Barlow, IBM Plex Mono | Self-hosted UI typography | SIL Open Font License 1.1 |
 
 ## Audio content
 
