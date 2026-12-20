@@ -56,6 +56,20 @@ export function gainToDb(gain: number): string {
   return `${sign}${Math.abs(rounded).toFixed(1)} dB`;
 }
 
+/** dB readout for a linear mixer gain (0..1.3) as printed on the DM-12 strips. Silent reads −∞. */
+export function formatGainDb(gain: number): string {
+  if (gain <= 0.005) return '−∞';
+  const db = 20 * Math.log10(gain);
+  const rounded = Math.abs(db) < 0.05 ? 0 : db;
+  return `${rounded.toFixed(1)} dB`;
+}
+
+/** Pan readout for a -1..1 pan position: C, L28, R32. */
+export function panLabel(pan: number): string {
+  if (Math.abs(pan) < 0.02) return 'C';
+  return pan < 0 ? `L${Math.round(-pan * 100)}` : `R${Math.round(pan * 100)}`;
+}
+
 export function semitonesToRate(semitones: number): number {
   return 2 ** (semitones / 12);
 }

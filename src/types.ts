@@ -23,6 +23,9 @@ export interface StemMixState {
 
 export type MixState = Record<StemName, StemMixState>;
 
+/** Live meter feed from the audio engine: per-stem levels and the master level, both 0..1. */
+export type MeterSubscriber = (levels: Record<StemName, number>, master: number) => void;
+
 export interface StemPeaks {
   min: Float32Array;
   max: Float32Array;
@@ -123,7 +126,7 @@ export interface EngineJobCreated {
   job_id: string;
 }
 
-export type ViewId = 'studio' | 'library' | 'models' | 'guide';
+export type ViewId = 'load' | 'mix' | 'takes' | 'engine' | 'manual';
 
 export interface ToastMessage {
   id: number;

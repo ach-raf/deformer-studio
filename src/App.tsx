@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { AUDIO_ACCEPT, DEFAULT_MODEL, MODEL_BY_ID, STEM_ORDER } from './data/stems';
+import { BrandMark } from './components/BrandMark';
 import { EngineModal } from './components/EngineModal';
 import { GuideView } from './components/GuideView';
 import { Landing } from './components/Landing';
@@ -10,7 +11,6 @@ import { ProcessingView } from './components/ProcessingView';
 import { Studio } from './components/Studio';
 import { Toasts } from './components/Toasts';
 import { TopBar } from './components/TopBar';
-import { BrandMark } from './components/BrandMark';
 import { buildDemoSession } from './lib/demoSession';
 import { EngineClient } from './lib/engineClient';
 import { loadSettings, normalizeEngineUrl, saveSettings, type AppSettings } from './lib/storage';
@@ -65,7 +65,7 @@ interface DemoProgress {
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
-  const [view, setView] = useState<ViewId>('studio');
+  const [view, setView] = useState<ViewId>('load');
   const [health, setHealth] = useState<EngineHealth | null>(null);
   const [engineState, setEngineState] = useState<'checking' | 'online' | 'offline'>('checking');
   const [engineStarting, setEngineStarting] = useState(false);
@@ -91,6 +91,10 @@ export default function App() {
   healthRef.current = health;
   const processingRef = useRef(processing);
   processingRef.current = processing;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
   const toastSeq = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -105,6 +109,10 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
+
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
   }, []);
@@ -118,6 +126,19 @@ export default function App() {
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
+
+  /** Hardware mode keys: MIX refuses politely until there is a session or a running separation. */
+  const navigate = useCallback(
+    (next: ViewId) => {
+      if (next === 'mix' && !sessionRef.current && !processingRef.current) {
+        pushToast('info', 'Nothing to mix yet', 'Load the demo or separate a song from the Load face first.');
+        return;
+      }
+      if (next !== viewRef.current) console.info('[deformer-studio] Mode key pressed.', { from: viewRef.current, to: next });
+      setView(next);
+    },
+    [pushToast],
+  );
 
   const checkHealth = useCallback(async (options?: { silent?: boolean }): Promise<EngineHealth | null> => {
     try {
@@ -201,7 +222,7 @@ export default function App() {
           return;
         }
       }
-      setEngineMessage('The engine did not answer within 35 seconds. Open Engine & models and check the log, or try again.');
+      setEngineMessage('The engine did not answer within 35 seconds. Open Engine and check the log, or try again.');
       setEngineState('offline');
     } catch (error) {
       console.error('[deformer-studio] Could not launch the local engine.', error);
@@ -235,7 +256,7 @@ export default function App() {
     };
   }, [settings.engineUrl, checkHealth, startEngine]);
 
-  // Silent polling keeps the status pill honest while the app sits open.
+  // Silent polling keeps the engine key LED honest while the app sits open.
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (!processingRef.current && !engineStartingRef.current) void checkHealth({ silent: true });
@@ -270,8 +291,8 @@ export default function App() {
       setLibraryUpdated(Date.now());
       setLibraryError(null);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'The library could not be loaded.';
-      console.warn('[deformer-studio] Library request failed.', error);
+      const message = error instanceof Error ? error.message : 'The takes list could not be loaded.';
+      console.warn('[deformer-studio] Takes request failed.', error);
       if (!options?.silent) setLibraryError(message);
     } finally {
       if (!options?.silent) setLibraryLoading(false);
@@ -279,13 +300,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (view === 'library' && engineState === 'online') void loadLibrary();
+    if (view === 'takes' && engineState === 'online') void loadLibrary();
   }, [view, engineState, loadLibrary]);
 
   const openDemo = useCallback(async () => {
     if (demoBusyRef.current) return;
     demoBusyRef.current = true;
-    setView('studio');
+    // Loading the demo replaces whatever separation was in flight on the MIX face.
+    if (processingRef.current) {
+      importTokenRef.current += 1;
+      console.info('[deformer-studio] Demo requested; abandoning the running separation on the MIX face.');
+      setProcessing(null);
+    }
     setDemoLoading({ label: 'Warming up the synth…', fraction: 0 });
     try {
       console.info('[deformer-studio] Building built-in demo session.');
@@ -295,7 +321,7 @@ export default function App() {
       setSession(built);
       setMix(createDefaultMix());
       setProcessing(null);
-      setView('studio');
+      setView('mix');
       pushToast('info', 'Demo session open', 'Twelvefold Drive · 12 synthesized stems · 20 seconds. Every control is live.');
     } catch (error) {
       console.error('[deformer-studio] Demo session failed.', error);
@@ -309,6 +335,7 @@ export default function App() {
   const dismissProcessing = useCallback(() => {
     importTokenRef.current += 1;
     setProcessing(null);
+    setView(sessionRef.current ? 'mix' : 'load');
   }, []);
 
   const cancelProcessing = useCallback(async () => {
@@ -334,7 +361,9 @@ export default function App() {
       const token = (importTokenRef.current += 1);
       const currentSettings = settingsRef.current;
       const modelMeta = MODEL_BY_ID[currentSettings.modelId];
-      setView('studio');
+      // An import that never produces stems returns to the LOAD face where the file was picked;
+      // a previously loaded session is kept and can be reopened from the MIX key.
+      setView('mix');
       setProcessing({ phase: 'upload', sourceName: file.name, startedAt: Date.now(), uploadProgress: 0, job: null });
       console.info('[deformer-studio] Import started.', { name: file.name, size: file.size, model: currentSettings.modelId });
 
@@ -343,6 +372,7 @@ export default function App() {
         if (!currentHealth) currentHealth = await checkHealth({ silent: true });
         if (!currentHealth) {
           setProcessing(null);
+          setView('load');
           setEngineModalOpen(true);
           pushToast('info', 'Local engine needed', 'The demo still works right away. Connect the engine to separate your own songs.');
           return;
@@ -350,6 +380,7 @@ export default function App() {
         const modelInfo = currentHealth.models.find((model) => model.id === currentSettings.modelId);
         if (!modelInfo?.available) {
           setProcessing(null);
+          setView('load');
           const checkpointFolder = currentHealth.setup.checkpoints_dir;
           pushToast(
             'error',
@@ -416,13 +447,14 @@ export default function App() {
         setSession(loaded);
         setMix(createDefaultMix());
         setProcessing(null);
-        setView('studio');
+        setView('mix');
         pushToast('success', 'Stems are ready', `${loaded.title} · ${loaded.stems.length} stems · ${loaded.modelLabel}`);
         void loadLibrary({ silent: true });
       } catch (error) {
         console.error('[deformer-studio] Import failed.', error);
         const message = error instanceof Error ? error.message : 'Unknown import error.';
         setProcessing(null);
+        setView('load');
         if (/Could not reach|did not answer|failed to fetch|networkerror|upload.*failed/i.test(message)) {
           setHealth(null);
           setEngineState('offline');
@@ -441,7 +473,7 @@ export default function App() {
       if (openingJobRef.current) return;
       openingJobRef.current = true;
       setOpeningJobId(job.id);
-      setView('studio');
+      setView('mix');
       setProcessing({
         phase: 'loading',
         sourceName: job.filename,
@@ -461,12 +493,12 @@ export default function App() {
         setSession(loaded);
         setMix(createDefaultMix());
         setProcessing(null);
-        setView('studio');
-        pushToast('success', 'Opened from library', `${loaded.title} · ${loaded.stems.length} stems ready to mix.`);
+        setView('mix');
+        pushToast('success', 'Opened from Takes', `${loaded.title} · ${loaded.stems.length} stems ready to mix.`);
       } catch (error) {
         console.error('[deformer-studio] Could not reopen job.', error);
         setProcessing(null);
-        setView('library');
+        setView('takes');
         pushToast('error', 'Could not open that job', error instanceof Error ? error.message : 'The stem files may have been moved or deleted.');
       } finally {
         openingJobRef.current = false;
@@ -482,7 +514,7 @@ export default function App() {
         await clientRef.current.deleteJob(job.id);
         setLibraryJobs((prev) => prev.filter((item) => item.id !== job.id));
         pushToast('success', 'Job deleted', `${job.title} and its stems were removed from disk.`);
-        console.info('[deformer-studio] Deleted job from library.', { jobId: job.id });
+        console.info('[deformer-studio] Deleted job from takes.', { jobId: job.id });
       } catch (error) {
         console.error('[deformer-studio] Delete failed.', error);
         pushToast('error', 'Could not delete the job', error instanceof Error ? error.message : 'The engine refused the request.');
@@ -502,96 +534,122 @@ export default function App() {
     if (file) void importFile(file);
   };
 
-  const openEngineModal = useCallback(() => setEngineModalOpen(true), []);
-
-  const liveView: ViewId = view;
-
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <TopBar
-        view={liveView}
-        onNavigate={setView}
-        onImport={openFilePicker}
-        engineState={engineState}
-        engineStarting={engineStarting}
-        health={health}
-        hasSession={!!session}
-        hasProcessing={!!processing}
-      />
-      <div className="app-body">
-        <main id="main-content" className="main-scroll" tabIndex={-1}>
-          {liveView === 'studio' ? (
-            processing ? (
-              <ProcessingView
-                processing={processing}
-                onCancel={() => void cancelProcessing()}
-                onDismiss={dismissProcessing}
-                onOpenEngine={openEngineModal}
-              />
-            ) : session ? (
-              <Studio
-                key={`${session.id}-${session.createdAt}`}
-                session={session}
-                mix={mix}
-                setMix={setMix}
-                defaultBitDepth={settings.bitDepth}
-                defaultNormalize={settings.normalizeMix}
-                onExit={() => setSession(null)}
-                onNewSong={() => setSession(null)}
-                onToast={pushToast}
-              />
-            ) : (
-              <Landing
-                settings={settings}
-                onSettingsChange={updateSettings}
-                health={health}
-                engineState={engineState}
-                engineStarting={engineStarting}
-                onRefresh={() => void refreshEngine()}
-                onPickFile={openFilePicker}
-                onDropFile={(file) => void importFile(file)}
-                onOpenDemo={() => void openDemo()}
-                demoLoading={demoLoading}
-                onOpenModels={() => setView('models')}
-                hasActiveJob={false}
-              />
-            )
-          ) : null}
+      <div className="desk">
+        <div className="device">
+          <TopBar
+            mode={view}
+            onNavigate={navigate}
+            engineState={engineStarting ? 'starting' : engineState}
+            health={health}
+            engineUrl={settings.engineUrl}
+          />
 
-          {liveView === 'library' ? (
-            <LibraryView
-              jobs={libraryJobs}
-              loading={libraryLoading}
-              error={libraryError}
-              engineOnline={engineState === 'online'}
-              openingJobId={openingJobId}
-              onRefresh={() => void loadLibrary()}
-              onOpenJob={(job) => void openJob(job)}
-              onDeleteJob={deleteJob}
-              onOpenDemo={() => void openDemo()}
-              onGoModels={() => setView('models')}
-              lastJobsUpdated={libraryUpdated}
-            />
-          ) : null}
+          <main id="main-content" className="face" tabIndex={-1}>
+            {view === 'load' ? (
+              <section className="mode-panel is-active" data-panel="load" aria-label="Load">
+                <Landing
+                  settings={settings}
+                  onSettingsChange={updateSettings}
+                  health={health}
+                  engineState={engineState}
+                  engineStarting={engineStarting}
+                  engineMessage={engineMessage}
+                  onRefresh={() => void refreshEngine()}
+                  onStartEngine={() => void startEngine(true)}
+                  onPickFile={openFilePicker}
+                  onDropFile={(file) => void importFile(file)}
+                  onOpenDemo={() => void openDemo()}
+                  demoLoading={demoLoading}
+                  onOpenModels={() => setView('engine')}
+                  onToast={pushToast}
+                />
+              </section>
+            ) : null}
 
-          {liveView === 'models' ? (
-            <ModelsView
-              health={health}
-              engineState={engineState}
-              engineStarting={engineStarting}
-              engineMessage={engineMessage}
-              engineUrl={settings.engineUrl}
-              settings={settings}
-              onChangeSettings={updateSettings}
-              onChangeEngineUrl={handleEngineUrlChange}
-              onRefresh={() => void refreshEngine()}
-              onStartEngine={() => void startEngine(true)}
-            />
-          ) : null}
+            {view === 'mix' ? (
+              <section className="mode-panel is-active" data-panel="mix" aria-label="Mix">
+                {processing ? (
+                  <ProcessingView
+                    processing={processing}
+                    hasSession={!!session}
+                    onCancel={() => void cancelProcessing()}
+                    onDismiss={dismissProcessing}
+                    onOpenEngine={() => setView('engine')}
+                  />
+                ) : session ? (
+                  <Studio
+                    key={`${session.id}-${session.createdAt}`}
+                    session={session}
+                    mix={mix}
+                    setMix={setMix}
+                    defaultBitDepth={settings.bitDepth}
+                    defaultNormalize={settings.normalizeMix}
+                    onToast={pushToast}
+                  />
+                ) : (
+                  <div className="service">
+                    <div className="svc-empty">
+                      <h2>Nothing on the platter yet.</h2>
+                      <p>Load the built-in demo or separate a song from the Load face. The twelve strips, the scope and the practice rail appear here.</p>
+                      <div className="row">
+                        <button type="button" className="hkey sm orange" onClick={() => void openDemo()} disabled={!!demoLoading}>
+                          Load demo
+                        </button>
+                        <button type="button" className="hkey sm" onClick={() => setView('load')}>
+                          Back to Load
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </section>
+            ) : null}
 
-          {liveView === 'guide' ? <GuideView /> : null}
-        </main>
+            {view === 'takes' ? (
+              <section className="mode-panel is-active" data-panel="takes" aria-label="Takes — saved separations">
+                <LibraryView
+                  jobs={libraryJobs}
+                  loading={libraryLoading}
+                  error={libraryError}
+                  engineOnline={engineState === 'online'}
+                  openingJobId={openingJobId}
+                  onRefresh={() => void loadLibrary()}
+                  onOpenJob={(job) => void openJob(job)}
+                  onDeleteJob={deleteJob}
+                  onOpenDemo={() => void openDemo()}
+                  onGoModels={() => setView('engine')}
+                  lastJobsUpdated={libraryUpdated}
+                />
+              </section>
+            ) : null}
+
+            {view === 'engine' ? (
+              <section className="mode-panel is-active" data-panel="engine" aria-label="Engine and models">
+                <ModelsView
+                  health={health}
+                  engineState={engineState}
+                  engineStarting={engineStarting}
+                  engineMessage={engineMessage}
+                  engineUrl={settings.engineUrl}
+                  settings={settings}
+                  onChangeSettings={updateSettings}
+                  onChangeEngineUrl={handleEngineUrlChange}
+                  onRefresh={() => void refreshEngine()}
+                  onStartEngine={() => void startEngine(true)}
+                />
+              </section>
+            ) : null}
+
+            {view === 'manual' ? (
+              <section className="mode-panel is-active" data-panel="manual" aria-label="Manual">
+                <GuideView />
+              </section>
+            ) : null}
+          </main>
+        </div>
       </div>
 
       <input
@@ -608,7 +666,10 @@ export default function App() {
         open={engineModalOpen}
         onClose={() => setEngineModalOpen(false)}
         onOpenDemo={() => void openDemo()}
-        onOpenModels={() => setView('models')}
+        onOpenModels={() => {
+          setEngineModalOpen(false);
+          setView('engine');
+        }}
         health={health}
         engineState={engineState}
         engineStarting={engineStarting}
@@ -622,13 +683,22 @@ export default function App() {
         <div className="demo-overlay" role="status" aria-live="polite">
           <div className="demo-overlay-card">
             <BrandMark size={46} />
-            <span className="eyebrow-sm">Built-in demo session</span>
-            <h2>Building “Twelvefold Drive”</h2>
+            <span className="demo-kicker">Built-in demo session</span>
+            <h2>Building &ldquo;Twelvefold Drive&rdquo;</h2>
             <p>{demoLoading.label} — twelve stems are synthesized fresh in your browser. No audio leaves this tab.</p>
-            <div className="demo-overlay-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(demoLoading.fraction * 100)} aria-label="Demo synthesis progress">
+            <div
+              className="demo-overlay-progress"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(demoLoading.fraction * 100)}
+              aria-label="Demo synthesis progress"
+            >
               <span style={{ width: `${Math.max(3, demoLoading.fraction * 100)}%` }} />
             </div>
-            <span className="demo-overlay-pct mono"><LoaderCircle size={14} className="spin" /> {Math.round(demoLoading.fraction * 100)}%</span>
+            <span className="demo-overlay-pct">
+              <LoaderCircle size={14} className="spin" aria-hidden="true" /> {Math.round(demoLoading.fraction * 100)}%
+            </span>
           </div>
         </div>
       ) : null}

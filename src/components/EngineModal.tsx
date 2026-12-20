@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X, Sparkles, ArrowRight, ServerCog } from 'lucide-react';
+import { ArrowRight, ServerCog, Sparkles, X } from 'lucide-react';
 import { EngineSetup, type EngineSetupProps } from './EngineSetup';
 
 interface Props extends EngineSetupProps {
@@ -9,6 +9,7 @@ interface Props extends EngineSetupProps {
   onOpenModels: () => void;
 }
 
+/** Putty hardware dialog used when a separation needs the local engine to be started. */
 export function EngineModal({ open, onClose, onOpenDemo, onOpenModels, ...setup }: Props) {
   useEffect(() => {
     if (!open) return;
@@ -21,29 +22,53 @@ export function EngineModal({ open, onClose, onOpenDemo, onOpenModels, ...setup 
 
   if (!open) return null;
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="modal modal-engine" role="dialog" aria-modal="true" aria-labelledby="engine-modal-title">
-        <header className="modal-head">
+    <div
+      className="scrim is-open"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="dialog engine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-modal-title">
+        <div className="dialog-head">
           <div>
-            <span className="eyebrow-sm"><ServerCog size={14} /> Local engine</span>
+            <div className="kicker">
+              <ServerCog size={12} aria-hidden="true" /> Local engine — setup
+            </div>
             <h2 id="engine-modal-title">Start the local engine.</h2>
             <p>Your song is ready to go — it just needs DeFormer running on this machine. One setup, then everything stays local.</p>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close engine setup" autoFocus>
-            <X size={18} />
+          <button type="button" className="dialog-close" onClick={onClose} aria-label="Close engine setup" autoFocus>
+            <X size={18} aria-hidden="true" />
           </button>
-        </header>
-        <div className="modal-body">
+        </div>
+
+        <div className="dialog-well engine-modal-well">
           <EngineSetup {...setup} />
         </div>
-        <footer className="modal-foot">
-          <button type="button" className="btn btn-ghost" onClick={() => { onClose(); onOpenModels(); }}>
-            Open Engine &amp; models <ArrowRight size={15} />
+
+        <div className="dialog-foot">
+          <button
+            type="button"
+            className="hkey"
+            onClick={() => {
+              onClose();
+              onOpenModels();
+            }}
+          >
+            Open the Engine panel <ArrowRight size={15} aria-hidden="true" />
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => { onClose(); onOpenDemo(); }}>
-            <Sparkles size={15} /> Try the demo session instead
+          <button
+            type="button"
+            className="hkey orange"
+            onClick={() => {
+              onClose();
+              onOpenDemo();
+            }}
+          >
+            <Sparkles size={15} aria-hidden="true" /> Try the demo instead
           </button>
-        </footer>
+        </div>
       </section>
     </div>
   );

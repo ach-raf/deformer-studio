@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CircleAlert, LoaderCircle, X } from 'lucide-react';
+import { CircleAlert, LoaderCircle, X } from 'lucide-react';
 import { STEM_LIST, STEM_ORDER } from '../data/stems';
 import { cx, formatTime } from '../lib/format';
 import type { ProcessingState } from '../types';
 
 interface Props {
   processing: ProcessingState;
+  hasSession: boolean;
   onCancel: () => void;
   onDismiss: () => void;
   onOpenEngine: () => void;
@@ -21,11 +22,16 @@ function useElapsed(startedAt: number, active: boolean): number {
   return elapsed;
 }
 
-export function ProcessingView({ processing, onCancel, onDismiss, onOpenEngine }: Props) {
+/**
+ * The DM-12 working state on the MIX face: a recessed progress readout, the twelve stem slots
+ * waiting to light up, and honest notes about what the local engine is doing.
+ */
+export function ProcessingView({ processing, hasSession, onCancel, onDismiss, onOpenEngine }: Props) {
   const { job, phase } = processing;
   const terminal = phase === 'job' && !!job && (job.status === 'error' || job.status === 'cancelled');
   const active = !terminal;
   const elapsed = useElapsed(processing.startedAt, active);
+  const backLabel = hasSession ? 'Back to the mix' : 'Back to load';
 
   let progress = 0;
   let stage = 'Uploading to the local engine';
@@ -36,16 +42,23 @@ export function ProcessingView({ processing, onCancel, onDismiss, onOpenEngine }
     progress = processing.uploadProgress * 100;
   } else if (phase === 'loading') {
     progress = 96 + ((processing.loadedStems ?? 0) / Math.max(1, processing.totalStems ?? 1)) * 4;
-    headline = 'Loading the stems into the studio';
+    headline = 'Loading the stems into the mix';
     stage = `Decoding stem ${processing.loadedStems ?? 0} of ${processing.totalStems ?? 0}`;
     detail = 'Each WAV is decoded for Web Audio and its waveform peaks are measured.';
   } else if (job) {
     progress = job.progress;
     stage = job.stage || 'Waiting for the engine';
-    headline = job.status === 'queued' ? 'Queued on the local engine' : job.status === 'loading' ? 'Waking up DeFormer' : job.status === 'finalizing' ? 'Writing the stems' : 'DeFormer is listening';
+    headline =
+      job.status === 'queued'
+        ? 'Queued on the local engine'
+        : job.status === 'loading'
+          ? 'Waking up DeFormer'
+          : job.status === 'finalizing'
+            ? 'Writing the stems'
+            : 'DeFormer is listening';
     detail = job.windows_total
       ? `Overlap-add separation · window ${job.windows_done ?? 0} of ${job.windows_total} · ${job.model_label}`
-      : `${job.model_label} · ${Math.max(1, job.overlap ?? 0.5)}–overlap windows · 44.1 kHz stereo`;
+      : `${job.model_label} · ${Math.max(1, job.overlap ?? 0.5)}-overlap windows · 44.1 kHz stereo`;
     if (job.status === 'done') {
       progress = 100;
       headline = 'All twelve parts, separated';
@@ -63,7 +76,7 @@ export function ProcessingView({ processing, onCancel, onDismiss, onOpenEngine }
 
   const isError = job?.status === 'error';
   const isCancelled = job?.status === 'cancelled';
-  const stems = job?.stems?.length ? job.stems : STEM_ORDER;
+  const included = new Set(job?.stems?.length ? job.stems : STEM_ORDER);
   const windowsLeft =
     job && job.status === 'separating' && job.windows_done && job.windows_total && job.windows_done < job.windows_total
       ? job.windows_total - job.windows_done
@@ -71,101 +84,140 @@ export function ProcessingView({ processing, onCancel, onDismiss, onOpenEngine }
   const etaSeconds = windowsLeft > 0 && job?.windows_done ? Math.max(1, Math.round((elapsed / job.windows_done) * windowsLeft)) : null;
 
   return (
-    <div className="processing">
-      <div className="processing-card">
-        <div className="processing-head">
-          <span className="eyebrow-sm">
-            {isError ? <CircleAlert size={14} /> : <LoaderCircle size={14} className={active ? 'spin' : undefined} />}
-            Local engine · {phase === 'upload' ? 'upload' : job?.model_label ?? 'DeFormer'}
-          </span>
-          <h1>{headline}</h1>
-          <p className="processing-file"><strong>{processing.sourceName}</strong> <span>·</span> elapsed {formatTime(elapsed, true)}</p>
-        </div>
+    <div className="service process-service">
+      <div className="service-head">
+        <h1>
+          {headline} <span>/ local engine</span>
+        </h1>
+        <p>
+          <strong>{processing.sourceName}</strong> · {phase === 'upload' ? 'uploading to the engine' : job?.model_label ?? 'DeFormer'} · elapsed{' '}
+          {formatTime(elapsed, true)}
+        </p>
+      </div>
 
-        {isError ? (
-          <>
-            <div className="processing-error" role="alert">
-              <CircleAlert size={18} />
-              <div>
-                <strong>The engine reported an error</strong>
-                <p>{job?.error ?? 'The separation failed without a detailed message. Check the engine log.'}</p>
+      {isError ? (
+        <>
+          <div className="proc-alert" role="alert">
+            <CircleAlert size={18} aria-hidden="true" />
+            <div>
+              <strong>The engine reported an error</strong>
+              <p>{job?.error ?? 'The separation failed without a detailed message. Check the engine log.'}</p>
+            </div>
+          </div>
+          <div className="proc-actions">
+            <button type="button" className="hkey" onClick={onOpenEngine}>
+              Open engine setup
+            </button>
+            <button type="button" className="hkey orange" onClick={onDismiss}>
+              {backLabel}
+            </button>
+          </div>
+        </>
+      ) : isCancelled ? (
+        <>
+          <div className="proc-alert is-calm">
+            <strong>No problem — the job was stopped and its temporary files were removed.</strong>
+            <p>Your previous session is still here, and you can start another separation whenever you like.</p>
+          </div>
+          <div className="proc-actions">
+            <button type="button" className="hkey orange" onClick={onDismiss}>
+              {backLabel}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="proc-grid">
+            <div className="scope-well">
+              <div className="scope proc-scope">
+                <div className="scope-head">
+                  <span>
+                    <i className="blink" aria-hidden="true" />
+                    <b>{phase === 'upload' ? 'UPLOAD' : phase === 'loading' ? 'LOADING STEMS' : 'SEPARATION'}</b> — {processing.sourceName}
+                  </span>
+                  <span>{job?.model_label ?? 'LOCAL ENGINE'}</span>
+                </div>
+                <div className="proc-pct" aria-hidden="true">
+                  {Math.round(progress)}
+                  <small>%</small>
+                </div>
+                <div
+                  className="proc-bar"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(progress)}
+                  aria-label="Separation progress"
+                >
+                  <span style={{ width: `${Math.min(100, Math.max(2, progress))}%` }} />
+                </div>
+                <div className="proc-stats">
+                  <span className="proc-stage">
+                    <LoaderCircle size={13} className="spin" aria-hidden="true" /> {stage}
+                  </span>
+                  <span>
+                    {etaSeconds != null ? `about ${formatTime(etaSeconds)} left` : `${Math.round(progress)}%`}
+                  </span>
+                </div>
+                <p className="proc-detail">{detail}</p>
               </div>
             </div>
-            <div className="processing-actions">
-              <button type="button" className="btn btn-secondary" onClick={onOpenEngine}>Open engine setup</button>
-              <button type="button" className="btn btn-primary" onClick={onDismiss}>Back to the studio</button>
-            </div>
-          </>
-        ) : isCancelled ? (
-          <>
-            <div className="processing-cancelled">
-              <strong>No problem — the job was stopped and its temporary files were removed.</strong>
-              <p>Your previous session is still here, and you can start another separation whenever you like.</p>
-            </div>
-            <div className="processing-actions">
-              <button type="button" className="btn btn-primary" onClick={onDismiss}>Back to the studio</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div
-              className="processing-progress"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(progress)}
-              aria-label="Separation progress"
-            >
-              <div className="processing-progress-fill" style={{ width: `${Math.min(100, Math.max(2, progress))}%` }} />
-            </div>
-            <div className="processing-stats">
-              <span className="processing-stage"><LoaderCircle size={14} className="spin" /> {stage}</span>
-              <span className="processing-pct mono">{Math.round(progress)}%</span>
-            </div>
-            <p className="processing-detail">
-              {detail}
-              {etaSeconds != null ? <> · about {formatTime(etaSeconds)} left</> : null}
-            </p>
 
-            <div className="processing-lanes" aria-hidden="true">
+            <section className="svc-well proc-tips" aria-label="While you wait">
+              <h2>While you wait</h2>
+              <p>
+                <b>What happens now?</b> DeFormer reads the song in 4-second stereo windows, separates all twelve streams in its latent space,
+                and overlap-adds the windows back into full-length stems.
+              </p>
+              <p>
+                <b>Worth knowing:</b> DeFormer is compute-heavy. On an RTX 3060 12 GB, DeFormer-S takes about 3.6 s and DeFormer-M about 10.3 s per
+                4-second window; 50% overlap means up to two windows per 4 s of audio. The first job of a session also loads the checkpoint and
+                compiles the attention kernels. DeFormer-S is the quick default; pick 25% overlap for another ~1.5× speedup.
+              </p>
+            </section>
+          </div>
+
+          <section className="svc-well proc-lanes" aria-label="Stem slots">
+            <div className="module-head">
+              <span>Twelve new strips</span>
+              <span>appear as the windows finish</span>
+            </div>
+            <div className="proc-lane-grid" aria-hidden="true">
               {STEM_LIST.map((stem, index) => {
-                const activeStem = stem.name in Object.fromEntries(stems.map((s) => [s, true]));
+                const activeStem = included.has(stem.name);
                 const threshold = (index + 1) / 12;
                 const started = progress / 100 >= threshold * 0.92;
                 return (
                   <div
                     key={stem.name}
-                    className={cx('processing-lane', activeStem && 'is-included', started && activeStem && 'is-live')}
-                    style={{ ['--stem' as string]: stem.color }}
+                    className={cx('proc-lane', activeStem && 'is-included', started && activeStem && 'is-live')}
+                    style={{ ['--c' as string]: stem.color }}
                   >
-                    <span className="processing-lane-dot" />
-                    <span className="processing-lane-name">{stem.label}</span>
-                    <span className="processing-lane-bars"><i /><i /><i /><i /><i /></span>
+                    <span className="proc-lane-dot" />
+                    <span className="proc-lane-name">{stem.short}</span>
+                    <span className="proc-lane-bars"><i /><i /><i /><i /><i /></span>
                   </div>
                 );
               })}
             </div>
+          </section>
 
-            <div className="processing-tips">
-              <p><strong>What happens now?</strong> DeFormer reads the song in 4-second stereo windows, separates all twelve streams in its latent space, and overlap-adds the windows back into full-length stems.</p>
-              <p><strong>Worth knowing:</strong> DeFormer is compute-heavy. On an RTX 3060 12 GB, DeFormer-S takes about 3.6 s and DeFormer-M about 10.3 s per 4-second window; 50% overlap means up to two windows per 4 s of audio. The first job of a session also loads the checkpoint and compiles the attention kernels. DeFormer-S is the quick default; pick 25% overlap for another ~1.5× speedup.</p>
-            </div>
-
-            <div className="processing-actions">
-              {phase === 'upload' ? (
-                <span className="processing-upload-note"><LoaderCircle size={14} className="spin" /> Uploading — cancel becomes available once the engine takes the job.</span>
-              ) : (
-                <button type="button" className="btn btn-secondary" onClick={onCancel}>
-                  <X size={15} /> Cancel separation
-                </button>
-              )}
-              <button type="button" className="btn btn-ghost" onClick={onDismiss}>
-                <ArrowLeft size={15} /> Back to studio
+          <div className="proc-actions">
+            {phase === 'upload' ? (
+              <span className="proc-upload-note">
+                <LoaderCircle size={13} className="spin" aria-hidden="true" /> Uploading — cancel becomes available once the engine takes the job.
+              </span>
+            ) : (
+              <button type="button" className="hkey" onClick={onCancel}>
+                <X size={14} aria-hidden="true" /> Cancel separation
               </button>
-            </div>
-          </>
-        )}
-      </div>
+            )}
+            <button type="button" className="hkey" onClick={onDismiss}>
+              {backLabel}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

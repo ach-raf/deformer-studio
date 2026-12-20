@@ -7,23 +7,16 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import {
-  ChevronLeft,
-  Download,
-  Info,
-  Plus,
-  SlidersHorizontal,
-} from 'lucide-react';
 import { STEM_ORDER, STEM_PRESETS, STEMS, type StemPreset } from '../data/stems';
 import { AudioEngine } from '../lib/audioEngine';
-import { clamp, cx, formatBytes, formatTime, transposeLabel } from '../lib/format';
+import { clamp, formatBytes, formatGainDb, formatTime, panLabel, transposeLabel } from '../lib/format';
 import { saveBinary } from '../lib/tauri';
 import { exportFilename, renderStem } from '../lib/wav';
-import type { MixState, SessionData, StemMixState, StemName } from '../types';
+import type { MeterSubscriber, MixState, SessionData, StemMixState, StemName } from '../types';
+import { ChannelStrip } from './ChannelStrip';
 import { ExportDialog } from './ExportDialog';
-import { TimelineRuler } from './TimelineRuler';
-import { TrackRow, type MeterSubscriber } from './TrackRow';
-import { TransportBar } from './TransportBar';
+import { ScopeWave } from './ScopeWave';
+import { PracticeRail, TransportControls } from './TransportBar';
 
 interface StudioProps {
   session: SessionData;
@@ -31,8 +24,6 @@ interface StudioProps {
   setMix: Dispatch<SetStateAction<MixState>>;
   defaultBitDepth: 16 | 24 | 32;
   defaultNormalize: boolean;
-  onExit: () => void;
-  onNewSong: () => void;
   onToast: (tone: 'info' | 'success' | 'error', title: string, detail?: string) => void;
 }
 
@@ -58,7 +49,35 @@ function twoBarRegion(position: number, duration: number, bpm: number): { start:
   return { start, end };
 }
 
-export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize, onExit, onNewSong, onToast }: StudioProps) {
+/** Master VU on the right of the MIX scope. Driven directly from the engine's meter feed. */
+function MasterVu({ subscribeMeters }: { subscribeMeters: (callback: MeterSubscriber) => () => void }) {
+  const leftRef = useRef<HTMLElement>(null);
+  const rightRef = useRef<HTMLElement>(null);
+  const readRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    return subscribeMeters((_levels, master) => {
+      const level = clamp(master, 0, 1);
+      const pct = `${Math.round(level * 100)}%`;
+      if (leftRef.current) leftRef.current.style.height = pct;
+      if (rightRef.current) rightRef.current.style.height = pct;
+      if (readRef.current) readRef.current.textContent = level <= 0.01 ? '−∞' : (20 * Math.log10(level)).toFixed(1);
+    });
+  }, [subscribeMeters]);
+
+  return (
+    <div className="scope-master" aria-hidden="true">
+      <span>MASTER</span>
+      <div className="vu">
+        <i><em ref={leftRef} /></i>
+        <i><em ref={rightRef} /></i>
+      </div>
+      <b ref={readRef}>−∞</b>
+    </div>
+  );
+}
+
+export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize, onToast }: StudioProps) {
   const engineRef = useRef<AudioEngine | null>(null);
   if (!engineRef.current) engineRef.current = new AudioEngine();
   const mixRef = useRef(mix);
@@ -85,6 +104,7 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
   }, []);
 
   const orderedStems = useMemo(() => STEM_ORDER.filter((stem) => session.stems.includes(stem)), [session.stems]);
+  const [focusStem, setFocusStem] = useState<StemName>(() => STEM_ORDER.find((stem) => session.stems.includes(stem)) ?? 'drums');
 
   // Load the session graph once per mounted Studio and wire engine events.
   useEffect(() => {
@@ -157,9 +177,9 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
     setTransport((prev) => ({ ...prev, position: clamp(time, 0, session.duration) }));
   }, [session.duration]);
 
-  const handleRulerLoop = useCallback((start: number, end: number) => {
+  const handleScopeLoop = useCallback((start: number, end: number) => {
     setTransport((prev) => ({ ...prev, loopEnabled: true, loopStart: start, loopEnd: end }));
-    console.info('[deformer-studio] Loop region set by ruler drag.', { start: start.toFixed(2), end: end.toFixed(2) });
+    console.info('[deformer-studio] Loop region set by dragging across the scope.', { start: start.toFixed(2), end: end.toFixed(2) });
   }, []);
 
   const handleLoopToggle = useCallback(() => {
@@ -199,15 +219,12 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
     setTransport((prev) => ({ ...prev, bpm: clamp(Math.round(bpm), 40, 240) }));
   }, []);
 
-  // Keyboard transport shortcuts (ignored while typing in a field or when a dialog is open).
+  // Keyboard transport shortcuts (ignored while typing in a field, on a slider, or when a dialog is open).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || exportOpen) return;
       const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A' || target.isContentEditable) return;
-      }
+      if (target && (target.isContentEditable || target.closest('input, textarea, select, button, a, [role="slider"]'))) return;
       if (event.code === 'Space') {
         event.preventDefault();
         engineRef.current?.toggle();
@@ -249,7 +266,7 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
         }
         return next;
       });
-      console.info('[deformer-studio] Listening preset applied.', { preset: preset.id });
+      console.info('[deformer-studio] Scene key applied.', { preset: preset.id });
     },
     [setMix],
   );
@@ -283,140 +300,104 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
 
   const isDemo = session.source === 'demo';
   const rateSummary = `${transport.speed.toFixed(2)}×${transport.semitones !== 0 ? ` · ${transposeLabel(transport.semitones)}` : ''}`;
+  const focusMeta = STEMS[focusStem];
+  const focusState = mix[focusStem];
+  const focusAudible = !focusState.muted && focusState.volume > 0.0005 && (!anySolo || focusState.solo);
+  const focusTag = `${focusMeta.label.toUpperCase()} · ${formatGainDb(focusState.volume)} · PAN ${panLabel(focusState.pan)}${focusState.muted ? ' · MUTED' : focusState.solo ? ' · SOLO' : ''}`;
+  const hasMusicalKey = !!session.musicalKey && session.musicalKey !== '-';
+  const hasCustomRange = transport.loopEnabled || transport.loopEnd - transport.loopStart < session.duration - 0.05;
 
   return (
-    <div className="studio">
-      <header className="studio-head">
-        <button type="button" className="icon-btn studio-back" onClick={onExit} title="Back to the import screen" aria-label="Back to import screen">
-          <ChevronLeft size={20} />
-        </button>
-        <div className="session-title">
-          <div className="session-kicker">
-            <span className={cx('source-badge', isDemo ? 'is-demo' : 'is-deformer')}>{isDemo ? 'Demo session' : 'DeFormer'}</span>
-            <span>{session.modelLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>{orderedStems.length} stems</span>
-            <span aria-hidden="true">·</span>
-            <span>{formatTime(session.duration)}</span>
+    <>
+      <div className="scope-well">
+        <div className="scope mix-scope">
+          <div className="scope-time">
+            <div className="scope-kicker">
+              <span className="rec" aria-hidden="true" /> {isDemo ? 'DEMO EDITION' : 'SEPARATED LOCALLY'} ·{' '}
+              <span>SCOPE · {focusMeta.short.toUpperCase()}</span>
+            </div>
+            <div className="scope-clock" aria-live="off">
+              <b>{formatTime(transport.position, true)}</b>
+              <span>/ {formatTime(session.duration, true)}</span>
+            </div>
+            <div className="scope-meta">
+              <b title={session.title}>{session.title.toUpperCase()}</b>
+              <span>{transport.bpm} BPM</span>
+              {hasMusicalKey ? <span>{session.musicalKey.toUpperCase()}</span> : null}
+              <span>{transport.playing ? 'PLAYING' : 'STOPPED'}</span>
+            </div>
           </div>
-          <h1>{session.title}</h1>
-          <p>
-            {isDemo
-              ? 'An original 20-second piece synthesized in your browser: 96 BPM, D minor, twelve real audio lanes. Not DeFormer output.'
-              : `${session.fileName ?? 'Local file'} · separated on this machine with ${session.modelLabel}. Click grid starts at 100 BPM; edit it to match the song.`}
-          </p>
-        </div>
-        <div className="studio-head-actions">
-          <button type="button" className="btn btn-ghost" onClick={onNewSong}>
-            <Plus size={16} /> New song
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => setExportOpen(true)}>
-            <Download size={16} /> Export
-          </button>
-        </div>
-      </header>
 
-      <TransportBar
+          <ScopeWave
+            label={focusMeta.label}
+            peaks={session.peaks[focusStem]}
+            color={focusMeta.color}
+            duration={session.duration}
+            position={transport.position}
+            dimmed={!focusAudible}
+            loopEnabled={transport.loopEnabled}
+            loopStart={transport.loopStart}
+            loopEnd={transport.loopEnd}
+            tag={focusTag}
+            onSeek={handleSeek}
+            onLoopChange={handleScopeLoop}
+          />
+
+          <MasterVu subscribeMeters={subscribeMeters} />
+        </div>
+      </div>
+
+      <TransportControls
         playing={transport.playing}
-        position={transport.position}
-        duration={session.duration}
+        loopEnabled={transport.loopEnabled}
+        activePreset={activePreset}
+        soloCount={soloedStems.length}
+        onPlayPause={handlePlayPause}
+        onRewind={handleRewind}
+        onLoopToggle={handleLoopToggle}
+        onApplyPreset={applyPreset}
+        onOpenExport={() => setExportOpen(true)}
+      />
+
+      <div className="strips" role="group" aria-label="Twelve channel strips">
+        {orderedStems.map((stem) => {
+          const state = mix[stem];
+          const audible = !state.muted && state.volume > 0.0005 && (!anySolo || state.solo);
+          return (
+            <ChannelStrip
+              key={stem}
+              meta={STEMS[stem]}
+              state={state}
+              audible={audible}
+              focused={focusStem === stem}
+              hasSolo={anySolo}
+              subscribeMeters={subscribeMeters}
+              onFocus={() => setFocusStem(stem)}
+              onChange={(patch) => setStemMix(stem, patch)}
+              onDownload={() => void handleDownloadStem(stem)}
+            />
+          );
+        })}
+      </div>
+
+      <PracticeRail
         speed={transport.speed}
         semitones={transport.semitones}
         loopEnabled={transport.loopEnabled}
         loopStart={transport.loopStart}
         loopEnd={transport.loopEnd}
+        hasCustomRange={hasCustomRange}
         metronome={transport.metronome}
         bpm={transport.bpm}
-        onPlayPause={handlePlayPause}
-        onRewind={handleRewind}
+        rateSummary={rateSummary}
+        playing={transport.playing}
         onSpeedChange={handleSpeedChange}
         onSemitonesChange={handleSemitonesChange}
-        onLoopToggle={handleLoopToggle}
         onLoopTwoBars={handleLoopTwoBars}
         onLoopClear={handleLoopClear}
         onMetronomeToggle={handleMetronomeToggle}
         onBpmChange={handleBpmChange}
-        subscribeMeters={subscribeMeters}
       />
-
-      <section className="mixer" aria-label="Stem mixer and timeline">
-        <div className="mixer-toolbar">
-          <div className="mixer-heading">
-            <span className="mixer-heading-icon"><SlidersHorizontal size={16} /></span>
-            <div>
-              <strong>Stem mixer</strong>
-              <span className="mixer-sub">Click a waveform to seek. Drag across the ruler to set a loop. Raise and lower each part like a console.</span>
-            </div>
-          </div>
-          <div className="mixer-presets" role="group" aria-label="Listening presets">
-            <span className="preset-label">Listen to</span>
-            {STEM_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className={cx('preset-btn', activePreset === preset.id && 'is-active')}
-                onClick={() => applyPreset(preset)}
-                aria-pressed={activePreset === preset.id}
-                title={preset.hint}
-              >
-                {preset.label}
-              </button>
-            ))}
-            {anySolo ? (
-              <button type="button" className="text-btn preset-clear" onClick={() => applyPreset(STEM_PRESETS[0])}>
-                Clear solo
-              </button>
-            ) : null}
-            <span className="preset-now mono">{anySolo ? `${soloedStems.length} solo` : 'All live'}</span>
-          </div>
-        </div>
-
-        <div className="tracks-head">
-          <div className="channels-head">
-            <span>Channel</span>
-            <span>Volume · pan</span>
-          </div>
-          <div className="ruler-wrap">
-            <span className="ruler-hint mono">Timeline · drag to loop</span>
-            <TimelineRuler
-              duration={session.duration}
-              loopEnabled={transport.loopEnabled}
-              loopStart={transport.loopStart}
-              loopEnd={transport.loopEnd}
-              onSeek={handleSeek}
-              onLoopChange={handleRulerLoop}
-            />
-          </div>
-        </div>
-
-        <div className="tracks">
-          {orderedStems.map((stem) => (
-            <TrackRow
-              key={stem}
-              meta={STEMS[stem]}
-              state={mix[stem]}
-              audible={!mix[stem].muted && mix[stem].volume > 0.0005 && (!anySolo || mix[stem].solo)}
-              hasSolo={anySolo}
-              peaks={session.peaks[stem]}
-              duration={session.duration}
-              position={transport.position}
-              loopEnabled={transport.loopEnabled}
-              loopStart={transport.loopStart}
-              loopEnd={transport.loopEnd}
-              bpm={transport.bpm}
-              onSeek={handleSeek}
-              onChange={(patch) => setStemMix(stem, patch)}
-              subscribeMeters={subscribeMeters}
-              onDownload={() => void handleDownloadStem(stem)}
-            />
-          ))}
-        </div>
-
-        <div className="mixer-foot">
-          <span><Info size={13} /> Playing at {rateSummary}{transport.playing ? ' · live' : ''}. Speed and transpose affect monitoring only; exports use the original pitch and tempo.</span>
-          <span className="mono">{orderedStems.length} lanes · {session.sampleRate.toLocaleString()} Hz · {transport.bpm} BPM click grid</span>
-        </div>
-      </section>
 
       <ExportDialog
         open={exportOpen}
@@ -428,6 +409,6 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
         defaultNormalize={defaultNormalize}
         onToast={onToast}
       />
-    </div>
+    </>
   );
 }
