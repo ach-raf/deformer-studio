@@ -76,7 +76,7 @@ export function LaneCanvas({ label, peaks, color, duration, position, dimmed, lo
       const barPx = (barSec / safeDuration) * w;
       ctx.lineWidth = 1;
       if (barPx > 14) {
-        ctx.strokeStyle = 'rgba(243, 239, 230, 0.045)';
+        ctx.strokeStyle = 'rgba(236, 230, 216, 0.06)';
         ctx.beginPath();
         for (let t = 0; t <= safeDuration + 1e-4; t += barSec) {
           const x = Math.round(xOf(t)) + 0.5;
@@ -86,7 +86,7 @@ export function LaneCanvas({ label, peaks, color, duration, position, dimmed, lo
         ctx.stroke();
       }
       if (barPx > 96) {
-        ctx.strokeStyle = 'rgba(243, 239, 230, 0.022)';
+        ctx.strokeStyle = 'rgba(236, 230, 216, 0.025)';
         ctx.beginPath();
         for (let t = 0; t <= safeDuration + 1e-4; t += beatSec) {
           const x = Math.round(xOf(t)) + 0.5;
@@ -101,25 +101,25 @@ export function LaneCanvas({ label, peaks, color, duration, position, dimmed, lo
     if (loopEnabled && loopEnd > loopStart + 0.01) {
       const lx = clamp(xOf(loopStart), 0, w);
       const rx = clamp(xOf(loopEnd), 0, w);
-      ctx.fillStyle = 'rgba(6, 7, 9, 0.56)';
+      ctx.fillStyle = 'rgba(7, 7, 5, 0.66)';
       if (lx > 0) ctx.fillRect(0, 0, lx, h);
       if (rx < w) ctx.fillRect(rx, 0, w - rx, h);
-      ctx.fillStyle = 'rgba(255, 92, 53, 0.045)';
+      ctx.fillStyle = 'rgba(217, 244, 63, 0.06)';
       ctx.fillRect(lx, 0, Math.max(0, rx - lx), h);
     }
 
     // centre line
-    ctx.fillStyle = 'rgba(243, 239, 230, 0.055)';
+    ctx.fillStyle = 'rgba(236, 230, 216, 0.07)';
     ctx.fillRect(0, Math.round(h / 2), w, 1);
 
     if (peaks && peaks.max.length > 0) {
       const count = peaks.max.length;
       const centerY = Math.round(h / 2) + 0.5;
-      const maxAmp = h * 0.37;
-      ctx.lineCap = 'round';
-      ctx.lineWidth = w < 380 ? 1.5 : 1.9;
+      const maxAmp = h * 0.38;
+      ctx.lineCap = 'butt';
+      ctx.lineWidth = w < 380 ? 1.6 : 2.2;
       ctx.strokeStyle = color;
-      ctx.globalAlpha = dimmed ? 0.2 : 0.94;
+      ctx.globalAlpha = dimmed ? 0.22 : 0.96;
       ctx.beginPath();
       const step = w < 380 ? 2.5 : 3;
       for (let x = 1.5; x < w - 1; x += step) {
@@ -138,8 +138,8 @@ export function LaneCanvas({ label, peaks, color, duration, position, dimmed, lo
       ctx.stroke();
       ctx.globalAlpha = 1;
     } else {
-      ctx.fillStyle = 'rgba(243, 239, 230, 0.35)';
-      ctx.font = '600 11px "Manrope Variable", sans-serif';
+      ctx.fillStyle = 'rgba(236, 230, 216, 0.42)';
+      ctx.font = '600 11px "IBM Plex Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('No audio buffer for this stem', w / 2, h / 2 + 4);
     }
@@ -168,7 +168,7 @@ export function LaneCanvas({ label, peaks, color, duration, position, dimmed, lo
     const xOf = (time: number) => clamp((time / safeDuration) * w, 0, w);
 
     if (loopEnabled) {
-      ctx.strokeStyle = 'rgba(255, 92, 53, 0.72)';
+      ctx.strokeStyle = 'rgba(217, 244, 63, 0.85)';
       ctx.lineWidth = 1;
       for (const edge of [loopStart, loopEnd]) {
         const x = Math.round(xOf(edge)) + 0.5;
@@ -182,21 +182,18 @@ export function LaneCanvas({ label, peaks, color, duration, position, dimmed, lo
     const preview = previewRef.current;
     const played = preview ?? position;
     const headX = Math.round(xOf(played)) + 0.5;
-    ctx.save();
-    ctx.shadowColor = preview !== null ? 'rgba(255, 139, 107, 0.65)' : 'rgba(247, 243, 234, 0.45)';
-    ctx.shadowBlur = 6;
-    ctx.strokeStyle = preview !== null ? '#ffb39b' : '#f7f3ea';
-    ctx.lineWidth = 1.6;
+    const headColor = preview !== null ? '#d9f43f' : '#f3efe4';
+    ctx.strokeStyle = headColor;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(headX, 0);
     ctx.lineTo(headX, h);
     ctx.stroke();
-    ctx.restore();
-    ctx.fillStyle = preview !== null ? '#ffb39b' : '#f7f3ea';
+    ctx.fillStyle = headColor;
     ctx.beginPath();
-    ctx.moveTo(headX - 4.5, 0);
-    ctx.lineTo(headX + 4.5, 0);
-    ctx.lineTo(headX, 5.5);
+    ctx.moveTo(headX - 3.5, 0);
+    ctx.lineTo(headX + 3.5, 0);
+    ctx.lineTo(headX, 6);
     ctx.closePath();
     ctx.fill();
   }, [size, duration, loopEnabled, loopStart, loopEnd, position]);

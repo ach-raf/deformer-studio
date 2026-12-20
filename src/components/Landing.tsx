@@ -107,8 +107,8 @@ export function Landing({
         <div className="hero-copy">
           <p className="eyebrow"><span className="eyebrow-mark" aria-hidden="true" />DeFormer Studio <span className="eyebrow-sep">/</span> 12-stem workstation</p>
           <h1 id="hero-title">
-            Hear every part
-            <span className="hero-em">on its own.</span>
+            <span className="hero-line">Hear every part</span>
+            <span className="hero-line hero-em">on its own.</span>
           </h1>
           <p className="hero-lede">
             One finished song goes in. Twelve instrument families come out — drums, bass, vocals, piano, both guitars, wind, pitched
@@ -150,13 +150,23 @@ export function Landing({
         </div>
       </section>
 
+      <div className="stem-tape" aria-hidden="true">
+        {STEM_LIST.map((stem, index) => (
+          <span key={stem.name} className="stem-tape-item" style={{ '--stem': stem.color } as CSSProperties}>
+            <i />
+            <span className="stem-tape-num">{String(index + 1).padStart(2, '0')}</span>
+            {stem.label}
+          </span>
+        ))}
+      </div>
+
       <section className="import-section" aria-labelledby="import-title">
         <header className="section-head">
           <span className="section-index">01</span>
           <div>
             <p className="eyebrow-sm">Import &amp; separate</p>
-            <h2 id="import-title">Bring a song into the light.</h2>
-            <p className="section-lede">Drop a file, choose how much of it you need, and let the local DeFormer engine do the listening.</p>
+            <h2 id="import-title">One song in. Twelve stems out.</h2>
+            <p className="section-lede">Drop a file, pick a model and overlap, and let the local DeFormer engine do the listening.</p>
           </div>
         </header>
         <div className="import-grid">
@@ -235,7 +245,7 @@ export function Landing({
                 ))}
               </span>
               <span className="demo-banner-copy">
-                <span className="mini-label">No engine? No problem.</span>
+                <span className="mini-label">No engine yet?</span>
                 <strong>{demoLoading ? demoLoading.label : 'Open “Twelvefold Drive” — a 12-stem demo session'}</strong>
                 <span>{demoLoading ? `Rendering stems … ${Math.round(demoLoading.fraction * 100)}%` : 'Hear all twelve parts immediately, then practice and export like any real separation.'}</span>
               </span>
@@ -261,7 +271,7 @@ export function Landing({
           <span className="section-index">02</span>
           <div>
             <p className="eyebrow-sm">The twelve</p>
-            <h2 id="stems-title">More than four stems. Finally.</h2>
+            <h2 id="stems-title">Twelve stems, not four.</h2>
             <p className="section-lede">
               Most separators stop at vocals, drums, bass and a vague &ldquo;other.&rdquo; DeFormer keeps going: twelve instrument-family streams, each with its own fader, waveform, colour and export.
             </p>

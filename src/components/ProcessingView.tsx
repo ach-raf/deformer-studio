@@ -29,14 +29,14 @@ export function ProcessingView({ processing, onCancel, onDismiss, onOpenEngine }
 
   let progress = 0;
   let stage = 'Uploading to the local engine';
-  let headline = 'Sending it down to the engine';
+  let headline = 'Uploading to the local engine';
   let detail = 'Your file is travelling over localhost — nothing leaves this machine.';
 
   if (phase === 'upload') {
     progress = processing.uploadProgress * 100;
   } else if (phase === 'loading') {
     progress = 96 + ((processing.loadedStems ?? 0) / Math.max(1, processing.totalStems ?? 1)) * 4;
-    headline = 'Lifting the stems into the studio';
+    headline = 'Loading the stems into the studio';
     stage = `Decoding stem ${processing.loadedStems ?? 0} of ${processing.totalStems ?? 0}`;
     detail = 'Each WAV is decoded for Web Audio and its waveform peaks are measured.';
   } else if (job) {

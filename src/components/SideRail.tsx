@@ -1,4 +1,4 @@
-import { BookOpen, Cpu, HardDrive, Library, SlidersHorizontal } from 'lucide-react';
+import { BookOpen, Cpu, Library, SlidersHorizontal } from 'lucide-react';
 import { cx } from '../lib/format';
 import type { ViewId } from '../types';
 
@@ -9,18 +9,17 @@ interface Props {
   hasProcessing: boolean;
 }
 
-const ITEMS: Array<{ id: ViewId; label: string; hint: string; icon: typeof SlidersHorizontal }> = [
-  { id: 'studio', label: 'Studio', hint: 'Import, mix & practise', icon: SlidersHorizontal },
-  { id: 'library', label: 'Library', hint: 'Finished separations', icon: Library },
-  { id: 'models', label: 'Models', hint: 'Engine & checkpoints', icon: Cpu },
-  { id: 'guide', label: 'Field guide', hint: 'How everything works', icon: BookOpen },
+const ITEMS: Array<{ id: ViewId; label: string; hint: string; num: string; icon: typeof SlidersHorizontal }> = [
+  { id: 'studio', label: 'Studio', hint: 'Import, mix & practise', num: '01', icon: SlidersHorizontal },
+  { id: 'library', label: 'Library', hint: 'Finished separations', num: '02', icon: Library },
+  { id: 'models', label: 'Models', hint: 'Engine & checkpoints', num: '03', icon: Cpu },
+  { id: 'guide', label: 'Field guide', hint: 'How everything works', num: '04', icon: BookOpen },
 ];
 
 export function SideRail({ view, onNavigate, hasSession, hasProcessing }: Props) {
   return (
-    <nav className="rail" aria-label="Main navigation">
-      <div className="rail-section-label">Workspace</div>
-      <ul className="rail-list">
+    <nav className="mainnav" aria-label="Main navigation">
+      <ul className="mainnav-list">
         {ITEMS.map((item) => {
           const Icon = item.icon;
           const active = view === item.id;
@@ -28,34 +27,22 @@ export function SideRail({ view, onNavigate, hasSession, hasProcessing }: Props)
             <li key={item.id}>
               <button
                 type="button"
-                className={cx('rail-item', active && 'is-active')}
+                className={cx('nav-item', active && 'is-active')}
                 onClick={() => onNavigate(item.id)}
                 aria-current={active ? 'page' : undefined}
                 title={item.hint}
               >
-                <span className="rail-icon">
-                  <Icon size={18} />
-                  {item.id === 'studio' && (hasSession || hasProcessing) ? <span className="rail-status-dot" aria-hidden="true" /> : null}
+                <span className="nav-num" aria-hidden="true">{item.num}</span>
+                <span className="nav-icon" aria-hidden="true">
+                  <Icon size={15} />
+                  {item.id === 'studio' && (hasSession || hasProcessing) ? <span className="nav-status-dot" /> : null}
                 </span>
-                <span className="rail-copy">
-                  <span className="rail-label">{item.label}</span>
-                  <span className="rail-hint">{item.hint}</span>
-                </span>
+                <span className="nav-label">{item.label}</span>
               </button>
             </li>
           );
         })}
       </ul>
-      <div className="rail-foot">
-        <div className="rail-note">
-          <HardDrive size={16} />
-          <div>
-            <strong>Local by design</strong>
-            <span>Audio never leaves your machine in local mode.</span>
-          </div>
-        </div>
-        <p className="rail-version">v0.1.0 · 12-stem workstation</p>
-      </div>
     </nav>
   );
 }

@@ -26,7 +26,7 @@ export function EngineModal({ open, onClose, onOpenDemo, onOpenModels, ...setup 
         <header className="modal-head">
           <div>
             <span className="eyebrow-sm"><ServerCog size={14} /> Local engine</span>
-            <h2 id="engine-modal-title">Give it a local engine.</h2>
+            <h2 id="engine-modal-title">Start the local engine.</h2>
             <p>Your song is ready to go — it just needs DeFormer running on this machine. One setup, then everything stays local.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close engine setup" autoFocus>

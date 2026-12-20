@@ -45,7 +45,7 @@ export function ModelsView({
       <header className="page-head">
         <div>
           <p className="eyebrow-sm">Engine &amp; models</p>
-          <h1>Four checkpoints. One shared studio.</h1>
+          <h1>Checkpoints and the local engine.</h1>
           <p className="page-lede">
             DeFormer ships four released checkpoints on Hugging Face. Pick the one that fits your machine and patience — every downstream tool in the studio works the same way with all of them.
           </p>

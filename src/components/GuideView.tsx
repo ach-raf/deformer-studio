@@ -16,7 +16,7 @@ export function GuideView() {
       <header className="page-head">
         <div>
           <p className="eyebrow-sm">Field guide</p>
-          <h1>Everything here, explained plainly.</h1>
+          <h1>How DeFormer Studio works.</h1>
           <p className="page-lede">
             DeFormer Studio is a listening room and a stem workbench in one window. This short guide covers the fastest path from a song to twelve parts, what every control does, and what happens under the hood.
           </p>

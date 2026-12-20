@@ -7,7 +7,6 @@ import { Landing } from './components/Landing';
 import { LibraryView } from './components/LibraryView';
 import { ModelsView } from './components/ModelsView';
 import { ProcessingView } from './components/ProcessingView';
-import { SideRail } from './components/SideRail';
 import { Studio } from './components/Studio';
 import { Toasts } from './components/Toasts';
 import { TopBar } from './components/TopBar';
@@ -517,9 +516,10 @@ export default function App() {
         engineState={engineState}
         engineStarting={engineStarting}
         health={health}
+        hasSession={!!session}
+        hasProcessing={!!processing}
       />
       <div className="app-body">
-        <SideRail view={liveView} onNavigate={setView} hasSession={!!session} hasProcessing={!!processing} />
         <main id="main-content" className="main-scroll" tabIndex={-1}>
           {liveView === 'studio' ? (
             processing ? (

@@ -153,7 +153,7 @@ export function ExportDialog({ open, onClose, session, mix, loop, defaultBitDept
         <header className="modal-head">
           <div>
             <span className="eyebrow-sm"><Download size={14} /> Export</span>
-            <h2 id="export-title">Take it with you.</h2>
+            <h2 id="export-title">Export your audio.</h2>
             <p>{session.title} · {session.source === 'demo' ? 'built-in demo session' : `separated with ${session.modelLabel}`} · {session.sampleRate.toLocaleString()} Hz</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close export dialog" disabled={busy} autoFocus>

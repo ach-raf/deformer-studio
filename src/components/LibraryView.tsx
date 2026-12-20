@@ -68,7 +68,7 @@ export function LibraryView({
       <header className="page-head">
         <div>
           <p className="eyebrow-sm">Library</p>
-          <h1>Everything you&apos;ve pulled apart.</h1>
+          <h1>Saved separations.</h1>
           <p className="page-lede">
             Finished separations live on your machine inside the local engine&apos;s job folder. Open one again without re-running DeFormer; delete one when you&apos;re done with it.
           </p>
