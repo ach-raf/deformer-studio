@@ -7,6 +7,7 @@ from the ``engine/`` directory, or ``python server.py``.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -31,10 +33,11 @@ from runner import (
     SeparationCancelled,
 )
 
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "0.2.0"
 ENGINE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("DEFORMER_DATA_DIR", str(ENGINE_DIR / ".data"))).resolve()
 CHECKPOINT_DIR = Path(os.environ.get("DEFORMER_CHECKPOINT_DIR", str(DATA_DIR / "checkpoints"))).resolve()
+MANIFEST_PATH = Path(os.environ.get("DEFORMER_CHECKPOINT_MANIFEST", str(ENGINE_DIR / "checkpoints.json"))).resolve()
 JOBS_DIR = DATA_DIR / "jobs"
 MAX_UPLOAD_BYTES = int(float(os.environ.get("DEFORMER_MAX_UPLOAD_MB", "1024")) * 1024 * 1024)
 ALLOWED_EXTENSIONS = {
@@ -121,6 +124,161 @@ _jobs_lock = threading.RLock()
 _cancel_events: dict[str, threading.Event] = {}
 _active_job_id: Optional[str] = None
 _last_persist: dict[str, float] = {}
+
+# Checkpoint downloads requested from the app (Engine panel / Load face).
+MODEL_DOWNLOAD_ACTIVE = {"queued", "downloading", "verifying"}
+_model_downloads: dict[str, dict[str, Any]] = {}
+_model_download_cancel: dict[str, threading.Event] = {}
+_model_downloads_lock = threading.RLock()
+
+
+class DownloadCancelled(Exception):
+    """Raised when a checkpoint download is cancelled by the user."""
+
+
+def _load_checkpoint_manifest() -> dict[str, dict[str, Any]]:
+    try:
+        raw = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        logger.error("Could not read checkpoint manifest %s: %s", MANIFEST_PATH, error)
+        return {}
+    if not isinstance(raw, dict):
+        logger.error("Checkpoint manifest %s is not a JSON object.", MANIFEST_PATH)
+        return {}
+    return {str(key): value for key, value in raw.items() if isinstance(value, dict)}
+
+
+def _cleanup_partial_downloads() -> None:
+    try:
+        CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+        for part in CHECKPOINT_DIR.glob("*.pt.part"):
+            part.unlink(missing_ok=True)
+            logger.info("Removed stale partial checkpoint download %s.", part.name)
+    except OSError as error:
+        logger.warning("Could not clean stale checkpoint downloads in %s: %s", CHECKPOINT_DIR, error)
+
+
+def _download_snapshot(model_id: str) -> dict[str, Any]:
+    file_name = MODEL_FILES[model_id]
+    target = CHECKPOINT_DIR / file_name
+    installed = target.is_file()
+    with _model_downloads_lock:
+        state = copy.deepcopy(_model_downloads.get(model_id, {}))
+    status = state.get("status", "idle")
+    if installed and status not in MODEL_DOWNLOAD_ACTIVE:
+        status = "installed"
+    downloaded = state.get("downloaded_bytes", 0)
+    if status == "installed":
+        downloaded = target.stat().st_size
+    return {
+        "id": model_id,
+        "file": file_name,
+        "label": MODEL_LABELS.get(model_id, model_id),
+        "status": status,
+        "progress": 100.0 if status == "installed" else float(state.get("progress", 0.0)),
+        "downloaded_bytes": downloaded,
+        "total_bytes": state.get("total_bytes"),
+        "error": state.get("error"),
+        "started_at": state.get("started_at"),
+        "finished_at": state.get("finished_at"),
+    }
+
+
+def _update_download(model_id: str, **fields: Any) -> None:
+    with _model_downloads_lock:
+        state = _model_downloads.setdefault(model_id, {})
+        state.update(fields)
+
+
+def _download_checkpoint(model_id: str, file_name: str, meta: dict[str, Any], cancel_event: threading.Event) -> None:
+    url = str(meta.get("url") or "").strip()
+    expected = str(meta.get("sha256") or "").strip().lower()
+    if not url:
+        message = f"The checkpoint manifest has no download URL for {file_name}."
+        logger.error("Model download %s failed: %s", model_id, message)
+        _update_download(model_id, status="error", error=message, finished_at=_now())
+        return
+    target = CHECKPOINT_DIR / file_name
+    part = CHECKPOINT_DIR / f"{file_name}.part"
+    digest = hashlib.sha256()
+    downloaded = 0
+    total: Optional[int] = int(meta.get("size_mb") or 0) * 1024 * 1024 or None
+    started = time.perf_counter()
+    try:
+        CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+        part.unlink(missing_ok=True)
+        _update_download(
+            model_id,
+            status="downloading",
+            progress=0.0,
+            downloaded_bytes=0,
+            total_bytes=total,
+            error=None,
+            started_at=_now(),
+            finished_at=None,
+        )
+        request = urllib.request.Request(url, headers={"User-Agent": f"DeFormer-Studio/{ENGINE_VERSION}"})
+        last_report = 0.0
+        logger.info("Downloading %s from %s to %s.", file_name, url, target)
+        with urllib.request.urlopen(request, timeout=60) as response, part.open("wb") as handle:
+            length = response.headers.get("Content-Length")
+            if length and length.isdigit():
+                total = int(length)
+            elif not total:
+                total = int(meta.get("size_mb") or 0) * 1024 * 1024 or None
+            _update_download(model_id, total_bytes=total)
+            while True:
+                if cancel_event.is_set():
+                    raise DownloadCancelled()
+                chunk = response.read(256 * 1024)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                digest.update(chunk)
+                downloaded += len(chunk)
+                now = time.monotonic()
+                if now - last_report >= 0.25:
+                    last_report = now
+                    progress = round(min(99.9, downloaded / total * 100), 1) if total else 0.0
+                    _update_download(model_id, progress=progress, downloaded_bytes=downloaded)
+        if cancel_event.is_set():
+            raise DownloadCancelled()
+        _update_download(model_id, status="verifying", progress=100.0, downloaded_bytes=downloaded)
+        actual = digest.hexdigest().lower()
+        if expected and actual != expected:
+            raise EngineSetupError(
+                f"Checksum mismatch for {file_name}: expected {expected[:12]}…, got {actual[:12]}…. "
+                "The partial file was discarded; try the download again."
+            )
+        if downloaded == 0:
+            raise EngineSetupError(f"The server returned an empty file for {file_name}.")
+        part.replace(target)
+        _update_download(
+            model_id,
+            status="installed",
+            progress=100.0,
+            downloaded_bytes=downloaded,
+            total_bytes=total or downloaded,
+            finished_at=_now(),
+        )
+        logger.info(
+            "Checkpoint %s downloaded (%.1f MB in %.1fs) and verified (sha256 %s).",
+            file_name,
+            downloaded / 1e6,
+            time.perf_counter() - started,
+            actual[:12],
+        )
+    except DownloadCancelled:
+        part.unlink(missing_ok=True)
+        _update_download(model_id, status="cancelled", progress=0.0, downloaded_bytes=0, finished_at=_now(), error=None)
+        logger.info("Model download %s was cancelled.", model_id)
+    except Exception as error:  # keep the engine alive and report the real error to the UI
+        part.unlink(missing_ok=True)
+        _update_download(model_id, status="error", error=str(error), finished_at=_now())
+        logger.error("Model download %s failed: %s", model_id, error)
+    finally:
+        with _model_downloads_lock:
+            _model_download_cancel.pop(model_id, None)
 
 
 # ────────────────────────────── job persistence ──────────────────────────────
@@ -346,6 +504,7 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
 
 def create_app() -> FastAPI:
     _load_jobs()
+    _cleanup_partial_downloads()
     application = FastAPI(title="DeFormer Studio Engine", version=ENGINE_VERSION)
     application.add_middleware(
         CORSMiddleware,
@@ -379,6 +538,58 @@ def create_app() -> FastAPI:
             "models": RUNNER.models_info(),
         }
 
+    @application.get("/api/models/downloads")
+    def list_model_downloads() -> dict[str, Any]:
+        return {"downloads": [_download_snapshot(model_id) for model_id in MODEL_FILES]}
+
+    @application.post("/api/models/{model_id}/download", status_code=202)
+    def start_model_download(model_id: str) -> JSONResponse:
+        if model_id not in MODEL_FILES:
+            raise HTTPException(status_code=404, detail=f"Unknown model '{model_id}'. Choose one of: {', '.join(MODEL_FILES)}.")
+        file_name = MODEL_FILES[model_id]
+        if (CHECKPOINT_DIR / file_name).is_file():
+            logger.info("Checkpoint download for %s skipped: already installed.", model_id)
+            return JSONResponse(status_code=200, content=_download_snapshot(model_id))
+        with _model_downloads_lock:
+            existing = _model_downloads.get(model_id)
+            if existing and existing.get("status") in MODEL_DOWNLOAD_ACTIVE:
+                logger.info("Checkpoint download for %s is already running.", model_id)
+                return JSONResponse(status_code=202, content=_download_snapshot(model_id))
+            meta = _load_checkpoint_manifest().get(file_name)
+            if not meta:
+                raise HTTPException(status_code=500, detail=f"The checkpoint manifest has no entry for {file_name}.")
+            cancel_event = threading.Event()
+            _model_download_cancel[model_id] = cancel_event
+            _model_downloads[model_id] = {
+                "status": "queued",
+                "progress": 0.0,
+                "downloaded_bytes": 0,
+                "total_bytes": int(meta.get("size_mb") or 0) * 1024 * 1024 or None,
+                "error": None,
+                "started_at": _now(),
+                "finished_at": None,
+            }
+        thread = threading.Thread(
+            target=_download_checkpoint,
+            args=(model_id, file_name, meta, cancel_event),
+            name=f"deformer-download-{model_id}",
+            daemon=True,
+        )
+        thread.start()
+        logger.info("Checkpoint download queued for %s (%s).", model_id, file_name)
+        return JSONResponse(status_code=202, content=_download_snapshot(model_id))
+
+    @application.post("/api/models/{model_id}/download/cancel")
+    def cancel_model_download(model_id: str) -> dict[str, Any]:
+        if model_id not in MODEL_FILES:
+            raise HTTPException(status_code=404, detail=f"Unknown model '{model_id}'. Choose one of: {', '.join(MODEL_FILES)}.")
+        with _model_downloads_lock:
+            event = _model_download_cancel.get(model_id)
+            if event is not None:
+                event.set()
+                logger.info("Cancel requested for checkpoint download %s.", model_id)
+        return {"download": _download_snapshot(model_id)}
+
     @application.get("/api/jobs")
     def list_jobs() -> dict[str, Any]:
         with _jobs_lock:
@@ -406,7 +617,8 @@ def create_app() -> FastAPI:
                 status_code=400,
                 detail=(
                     f"The {MODEL_FILES[model]} checkpoint is not installed yet. "
-                    f"Run scripts/setup-engine.ps1 -Model {MODEL_FILES[model]}, or place the file in {CHECKPOINT_DIR}."
+                    f"Download it from the Engine panel in the app, run scripts/setup-engine.ps1 -Model {MODEL_FILES[model]}, "
+                    f"or place the file in {CHECKPOINT_DIR}."
                 ),
             )
         if not (0.0 <= overlap <= 0.875):
