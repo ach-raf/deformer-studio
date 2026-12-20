@@ -49,23 +49,29 @@ loop region, speed + transpose, metronome, session presets, mixdown and stems ex
 2. **A studio you can try in one click.** The built-in 12-stem demo session works with no model, no account, no GPU.
 3. **Honest local-first architecture.** Real DeFormer runs in a small FastAPI engine on `127.0.0.1`; the same web UI
    runs in a browser or inside Tauri, and Tauri can launch the engine for you.
-4. **Looks like a record, not a research dashboard.** Warm vermillion + cream on ink, editorial display type,
-   generous hierarchy, tactile controls, real waveform data.
+4. **Looks like a studio instrument, not a SaaS dashboard.** Warm bone paper and ink hairlines with an ultramarine
+   signal colour; the transport, mixer and signal map are a dark hardware console slab; expanded display type,
+   hard-edged controls, real waveform data.
 
 ## 4. Experience design
 
-- **Kind:** music production tool. Dark, warm "night studio" palette with paper-cream text.
-- **Palette:** ink `#0c0d10`, panel `#14161a`, elevated `#1b1e24`, cream `#f3efe6`, muted `#a4a6ad`,
-  accent vermillion `#ff5c35` (DeFormer's "heat"), with a 12-hue stem spectrum. No violet/lavender in chrome.
-- **Type:** Bricolage Grotesque (display), Manrope (UI), JetBrains Mono (timecode/data), self-hosted via Fontsource.
-- **Navigation:** left rail (Studio, Library, Models, Field guide) + engine status pill in the top bar.
+- **Kind:** music production tool. "Paper & console": light, warm bone-paper chrome around near-black hardware
+  console slabs (transport, mixer, signal map, processing readout).
+- **Palette:** paper `#ece6d8`, raised sheet `#f5f1e6`, ink `#14130e`, muted `#67624f`, hairline rules at 18% ink;
+  signal blue `#1f35e0` for primary actions and links, live chartreuse `#d9f43f` for engaged/playing states; console
+  slab `#15140f` with cream text `#efe9d9`; semantic green/amber/red for status; 12-hue stem spectrum kept for stems.
+  Hard 1.5px ink borders, 2px radii, offset block shadows instead of glows and gradients.
+- **Type:** Archivo Variable at expanded widths for display headings, IBM Plex Sans variable for UI, IBM Plex Mono
+  for labels and timecode — all self-hosted via Fontsource.
+- **Navigation:** single top masthead with the wordmark, numbered tabs (Studio, Library, Models, Field guide), engine
+  status readout and Import audio; collapses to a fixed bottom tab bar at 1040px and below.
 - **Pre-session Studio:** editorial hero, big drop zone, "Open demo session", engine bay with model/quality controls.
 - **Studio:** session header → transport & practice strip → DAW grid (channel controls left, 12 waveform lanes right).
   Waveforms are canvas-rendered from actual decoded audio peaks; playhead is a separate overlay canvas.
 - **Export dialog:** mixdown or stem pack (zip), WAV 16/24-bit or 32-bit float, full track or loop region.
 - **Engine offline path:** explains what is needed and offers copyable setup commands; demo stays available.
-- **Motion:** entrance fade/rise, hover lift on cards/buttons, animated live meters, processing shimmer.
-  Respect `prefers-reduced-motion`.
+- **Motion:** entrance rise on load, hover lift with offset block shadows on primary controls, animated live meters
+  and waveform lanes, segmented LED-style progress and master meter. Respect `prefers-reduced-motion`.
 
 ## 5. Architecture
 
