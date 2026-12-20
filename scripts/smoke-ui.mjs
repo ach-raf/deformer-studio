@@ -85,6 +85,8 @@ try {
   // 1 · Main flow against the offline engine (or whatever answers on 8765)
   // ═══════════════════════════════════════════════════════════════════════
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  // The offline flow must be deterministic even when a real engine happens to be running on 8765.
+  await context.route('http://127.0.0.1:8765/**', (route) => route.abort('connectionrefused'));
   const page = await context.newPage();
   page.on('console', (message) => {
     consoleLogs.push(`[${message.type()}] ${message.text()}`);
