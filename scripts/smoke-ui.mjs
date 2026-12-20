@@ -112,6 +112,15 @@ try {
   check((await page.locator('.okey').count()) === 6, 'Engine module has overlap and batch keys', `${await page.locator('.okey').count()} keys`);
   check(await page.locator('.scope.load-scope').isVisible(), 'Signal map scope is visible');
   check((await page.locator('.engine-module').innerText()).includes('SEPARATE 12 STEMS'), 'Separate key is present');
+  check(await page.locator('.recent-bay').isVisible(), 'Recent takes tray is visible on LOAD');
+  check((await text(page, '.recent-empty')).includes('offline'), 'Recent tray explains the offline engine', await text(page, '.recent-empty'));
+
+  // The "All takes" key on the tray opens the TAKES face.
+  await page.locator('.recent-all').click();
+  await page.waitForSelector('.takes-service');
+  check(await page.locator('.takes-service').isVisible(), 'Recent tray All takes key opens TAKES');
+  await page.locator('.mode-key[data-mode="load"]').click();
+  await page.waitForSelector('.load-grid');
 
   // MIX refuses until there is a session.
   await page.locator('.mode-key[data-mode="mix"]').click();
@@ -162,7 +171,7 @@ try {
   // ── Build the demo and enter MIX ────────────────────────────────────────
   console.log('\n[smoke] Building the demo session…');
   await page.getByRole('button', { name: /Load demo/i }).first().click();
-  await page.waitForSelector('.mix-scope .scope-wave', { timeout: 60000 });
+  await page.waitForSelector('.mix-scope .scope-lanes', { timeout: 60000 });
   await page.waitForSelector('.strips .strip', { timeout: 10000 });
   await page.waitForTimeout(700);
   check(await page.locator('.load-grid').count() === 0, 'LOAD face is replaced by the MIX face');
@@ -176,34 +185,58 @@ try {
   check((await page.locator('.strips .strip').count()) === 12, 'Twelve channel strips rendered');
   check((await page.locator('.strip .fslot[role="slider"]').count()) === 12, 'Twelve faders are sliders');
   check((await page.locator('.strip .skey.mute').count()) === 12 && (await page.locator('.strip .skey.solo').count()) === 12, 'Each strip has mute and solo keys');
-  check(await page.locator('.scope-wave[role="slider"]').isVisible(), 'Scope wave is a focusable slider');
+  check(await page.locator('.scope-lanes[role="slider"]').isVisible(), 'All-tracks scope is a focusable slider');
+  check((await page.locator('.scope-lanes .lane-label').count()) === 12, 'All-tracks scope lists twelve stem traces at once');
+  check((await page.locator('.trace-key').count()) === 2, 'Scope offers All 12 and Focus trace keys');
+  check((await page.locator('.trace-key', { hasText: 'All 12' }).getAttribute('aria-pressed')) === 'true', 'All 12 trace view is the default');
+  check((await text(page, '.scope-kicker')).includes('SCOPE · ALL 12'), 'Scope kicker names the all-tracks view', await text(page, '.scope-kicker'));
   check((await text(page, '.scope-clock b')) === '0:00.0', 'Scope clock starts at 0:00.0', await text(page, '.scope-clock b'));
   check((await text(page, '.scope-meta')).includes('TWELVEFOLD DRIVE'), 'Scope meta shows the session title');
 
-  // Click the scope wave to seek.
-  const waveBox = await page.locator('.scope-wave').boundingBox();
-  if (waveBox) {
-    await page.mouse.click(waveBox.x + waveBox.width * 0.62, waveBox.y + waveBox.height / 2);
+  // Click the all-lanes scope wave to seek (42px label column on the left).
+  const scopeBox = await page.locator('.scope-lanes').boundingBox();
+  if (scopeBox) {
+    const plotX = scopeBox.x + 42;
+    const plotW = scopeBox.width - 42;
+    await page.mouse.click(plotX + plotW * 0.62, scopeBox.y + scopeBox.height * 0.45);
     await page.waitForTimeout(250);
     const clock = await text(page, '.scope-clock b');
-    check(/^0:1[1-3]\.[0-9]$/.test(clock), 'Clicking the scope wave seeks the playhead', clock);
-    // Drag across the scope wave to set a loop region.
-    await page.mouse.move(waveBox.x + waveBox.width * 0.25, waveBox.y + waveBox.height / 2);
+    check(/^0:1[1-3]\.[0-9]$/.test(clock), 'Clicking the all-tracks scope seeks the playhead', clock);
+    // Drag across the lanes to set a loop region.
+    await page.mouse.move(plotX + plotW * 0.25, scopeBox.y + scopeBox.height * 0.45);
     await page.mouse.down();
-    await page.mouse.move(waveBox.x + waveBox.width * 0.5, waveBox.y + waveBox.height / 2, { steps: 8 });
+    await page.mouse.move(plotX + plotW * 0.5, scopeBox.y + scopeBox.height * 0.45, { steps: 8 });
     await page.mouse.up();
     await page.waitForTimeout(250);
-    check((await page.locator('.loop-key').getAttribute('aria-pressed')) === 'true', 'Dragging across the scope wave switches loop on');
+    check((await page.locator('.loop-key').getAttribute('aria-pressed')) === 'true', 'Dragging across the all-tracks scope switches loop on');
     const dragRange = await text(page, '.rail-item output.wide');
-    check(dragRange.includes('0:05.0') || dragRange.includes('0:04.9'), 'Dragging across the scope sets the loop readout', dragRange);
+    check(dragRange.includes('0:05.0') || dragRange.includes('0:04.9'), 'Dragging across the all-tracks scope sets the loop readout', dragRange);
     check((await text(page, '.scope-caption')).startsWith('LOOP'), 'Scope caption shows the loop brackets', await text(page, '.scope-caption'));
     await page.getByRole('button', { name: 'Clear loop region' }).click();
     await page.waitForTimeout(150);
     check((await page.locator('.loop-key').getAttribute('aria-pressed')) === 'false', 'Clear loop region switches loop off');
     check((await text(page, '.rail-item output.wide')) === 'off', 'Loop readout returns to off');
   } else {
-    check(false, 'Scope wave bounding box available');
+    check(false, 'All-tracks scope bounding box available');
   }
+
+  // Focus trace key switches to the single-stem big wave and back.
+  await page.locator('.trace-key', { hasText: 'Focus' }).click();
+  await page.waitForSelector('.mix-scope .scope-wave:not(.scope-lanes)');
+  check(await page.locator('.mix-scope .scope-wave:not(.scope-lanes)').isVisible(), 'Focus trace key shows the single-stem scope wave');
+  check((await page.locator('.scope-lanes').count()) === 0, 'All-tracks lanes hide in Focus view');
+  check((await text(page, '.scope-kicker')).includes('SCOPE · DRUMS'), 'Scope kicker names the focused stem in Focus view', await text(page, '.scope-kicker'));
+  await page.screenshot({ path: shotPath('02b-mix-focus-1440.png') });
+  const focusBox = await page.locator('.mix-scope .scope-wave').boundingBox();
+  if (focusBox) {
+    await page.mouse.click(focusBox.x + focusBox.width * 0.3, focusBox.y + focusBox.height / 2);
+    await page.waitForTimeout(200);
+    const focusClock = await text(page, '.scope-clock b');
+    check(/^0:0[5-7]\.[0-9]$/.test(focusClock), 'Clicking the focused scope wave seeks the playhead', focusClock);
+  }
+  await page.locator('.trace-key', { hasText: 'All 12' }).click();
+  await page.waitForSelector('.mix-scope .scope-lanes');
+  check((await page.locator('.scope-lanes .lane-label').count()) === 12, 'All 12 trace key returns to the stacked lanes');
 
   // Playback.
   const beforePlay = await text(page, '.scope-clock b');
@@ -225,7 +258,8 @@ try {
   await page.waitForTimeout(150);
   check((await page.locator('.strip[data-stem="vocals"]').getAttribute('class')).includes('is-focused'), 'Strip cap focuses the strip');
   check((await text(page, '.scope-tag')).startsWith('VOCALS'), 'Scope tag follows the focused strip', await text(page, '.scope-tag'));
-  check((await text(page, '.scope-kicker')).includes('SCOPE · VOCALS'), 'Scope kicker names the focused stem');
+  check((await text(page, '.scope-kicker')).includes('SCOPE · ALL 12'), 'Scope kicker stays on the all-tracks view');
+  check((await text(page, '.scope-lanes .lane-label.is-focused')) === 'VOX', 'Focused lane label follows the strip cap', await text(page, '.scope-lanes .lane-label.is-focused'));
   const soloVocals = page.getByRole('button', { name: 'Solo Vocals', exact: true });
   await soloVocals.click();
   await page.waitForTimeout(150);
@@ -243,6 +277,12 @@ try {
   await page.waitForTimeout(150);
   check((await page.locator('.scene-key.is-custom').count()) === 0, 'Full mix scene clears the custom solo chip');
   check((await page.locator('.strip[data-stem="vocals"]').getAttribute('class')).includes('is-focused'), 'Focused strip stays focused after scene reset');
+
+  // Clicking a lane code in the all-tracks scope focuses that stem.
+  await page.locator('.scope-lanes .lane-label', { hasText: 'BAS' }).click();
+  await page.waitForTimeout(150);
+  check((await page.locator('.strip[data-stem="bass"]').getAttribute('class')).includes('is-focused'), 'Clicking a lane code focuses that stem');
+  check((await text(page, '.scope-tag')).startsWith('BASS'), 'Scope tag follows the lane code click', await text(page, '.scope-tag'));
   await page.locator('.strip[data-stem="drums"] .strip-cap').click();
 
   // Fader keyboard + reset.
@@ -381,7 +421,7 @@ try {
   await page.waitForTimeout(400);
   check(await page.locator('.engine-service').isVisible(), 'ENGINE face renders');
   check((await page.locator('.model-row-svc').count()) === 4, 'Four checkpoint rows listed');
-  const selectedRow = page.locator('.model-row-svc[aria-pressed="true"]');
+  const selectedRow = page.locator('.model-row-svc.is-selected');
   check((await selectedRow.count()) === 1 && (await selectedRow.innerText()).includes('DEFORMER-S'), 'DeFormer-S is the default checkpoint row');
   check((await page.locator('#engine-url').inputValue()) === 'http://127.0.0.1:8765', 'Engine URL field shows the default URL');
   check(await page.locator('.engine-setup').isVisible(), 'Engine setup block is visible');
@@ -389,11 +429,11 @@ try {
   check((await page.locator('.engine-service .source-list a').count()) === 4, 'ENGINE lists four primary sources');
   const engineOffline = await page.locator('.engine-pill.tone-warn').isVisible().catch(() => false);
   if (engineOffline) {
-    check(!(await page.locator('.model-row-svc').nth(0).isDisabled()), 'Offline engine leaves checkpoint rows selectable');
-    await page.locator('.model-row-svc', { hasText: 'DeFormer-M' }).click();
+    check(!(await page.locator('.model-row-pick').nth(0).isDisabled()), 'Offline engine leaves checkpoint rows selectable');
+    await page.locator('.model-row-svc', { hasText: 'DeFormer-M' }).locator('.model-row-pick').click();
     await page.waitForTimeout(150);
-    check((await page.locator('.model-row-svc', { hasText: 'DeFormer-M' }).getAttribute('aria-pressed')) === 'true', 'Tapping a checkpoint row picks it as default');
-    await page.locator('.model-row-svc', { hasText: 'DeFormer-S' }).click();
+    check((await page.locator('.model-row-svc', { hasText: 'DeFormer-M' }).locator('.model-row-pick').getAttribute('aria-pressed')) === 'true', 'Tapping a checkpoint row picks it as default');
+    await page.locator('.model-row-svc', { hasText: 'DeFormer-S' }).locator('.model-row-pick').click();
   }
   await page.screenshot({ path: shotPath('07-engine-1440.png') });
 
@@ -500,7 +540,7 @@ try {
 
   const health = {
     status: 'ok',
-    version: '0.1.0',
+    version: '0.2.0',
     device: 'cuda',
     gpu: 'NVIDIA GeForce RTX 3060',
     vram_gb: 12,
@@ -573,6 +613,31 @@ try {
     device: 'cuda',
     duration: 120,
   };
+  const downloads = {
+    deformer_m: { id: 'deformer_m', file: 'deformer_m.pt', label: 'DeFormer-M', status: 'idle', progress: 0, downloaded_bytes: 0, total_bytes: 582 * 1024 * 1024, error: null },
+    deformer_s: { id: 'deformer_s', file: 'deformer_s.pt', label: 'DeFormer-S', status: 'installed', progress: 100, downloaded_bytes: 176 * 1024 * 1024, total_bytes: 176 * 1024 * 1024, error: null },
+    deformer_paper: { id: 'deformer_paper', file: 'deformer_paper.pt', label: 'DeFormer paper', status: 'idle', progress: 0, downloaded_bytes: 0, total_bytes: 594 * 1024 * 1024, error: null },
+    deformer_paper_adv: { id: 'deformer_paper_adv', file: 'deformer_paper_adv.pt', label: 'DeFormer paper + adv', status: 'idle', progress: 0, downloaded_bytes: 0, total_bytes: 594 * 1024 * 1024, error: null },
+  };
+  // Tiny valid 0.1 s stereo 16-bit WAV so the reopened saved job decodes its twelve stems in the browser.
+  const wavBytes = (() => {
+    const dataSize = 4410 * 2 * 2;
+    const buf = Buffer.alloc(44 + dataSize);
+    buf.write('RIFF', 0);
+    buf.writeUInt32LE(36 + dataSize, 4);
+    buf.write('WAVE', 8);
+    buf.write('fmt ', 12);
+    buf.writeUInt32LE(16, 16);
+    buf.writeUInt16LE(1, 20);
+    buf.writeUInt16LE(2, 22);
+    buf.writeUInt32LE(44100, 24);
+    buf.writeUInt32LE(44100 * 4, 28);
+    buf.writeUInt16LE(4, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write('data', 36);
+    buf.writeUInt32LE(dataSize, 40);
+    return buf;
+  })();
   await mockPage.route('**/*', async (route) => {
     const request = route.request();
     const target = new URL(request.url());
@@ -585,6 +650,50 @@ try {
       });
     }
     if (target.pathname === '/api/health') return route.fulfill({ status: 200, headers, body: JSON.stringify(health) });
+    if (target.pathname === '/api/models/downloads' && request.method() === 'GET') {
+      // Simulate slow progress for DeFormer-M only: +34% per poll, then installed.
+      const model = downloads.deformer_m;
+      if (model.status === 'downloading') {
+        model.progress = Math.min(100, Math.round(model.progress + 34));
+        model.downloaded_bytes = Math.round((model.progress / 100) * model.total_bytes);
+        if (model.progress >= 100) {
+          model.status = 'installed';
+          model.finished_at = Math.floor(Date.now() / 1000);
+          const entry = health.models.find((item) => item.id === 'deformer_m');
+          if (entry) entry.available = true;
+        }
+      }
+      return route.fulfill({ status: 200, headers, body: JSON.stringify({ downloads: Object.values(downloads) }) });
+    }
+    const startDownload = target.pathname.match(/^\/api\/models\/([a-z_]+)\/download$/);
+    if (startDownload && request.method() === 'POST') {
+      const item = downloads[startDownload[1]];
+      if (!item) return route.fulfill({ status: 404, headers, body: JSON.stringify({ detail: 'Unknown model' }) });
+      if (item.status !== 'installed') {
+        item.status = 'downloading';
+        item.progress = 0;
+        item.downloaded_bytes = 0;
+        item.error = null;
+      }
+      return route.fulfill({ status: item.status === 'installed' ? 200 : 202, headers, body: JSON.stringify(item) });
+    }
+    const cancelDownload = target.pathname.match(/^\/api\/models\/([a-z_]+)\/download\/cancel$/);
+    if (cancelDownload && request.method() === 'POST') {
+      const item = downloads[cancelDownload[1]];
+      if (!item) return route.fulfill({ status: 404, headers, body: JSON.stringify({ detail: 'Unknown model' }) });
+      if (item.status !== 'installed') {
+        item.status = 'cancelled';
+        item.progress = 0;
+        item.downloaded_bytes = 0;
+      }
+      return route.fulfill({ status: 200, headers, body: JSON.stringify({ download: item }) });
+    }
+    if (target.pathname === '/api/jobs/job-saved-1' && request.method() === 'GET') {
+      return route.fulfill({ status: 200, headers, body: JSON.stringify(savedJobs[0]) });
+    }
+    if (/^\/api\/jobs\/job-saved-1\/stems\/[a-z_]+\.wav$/.test(target.pathname)) {
+      return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'audio/wav' }, body: wavBytes });
+    }
     if (target.pathname === '/api/jobs' && request.method() === 'GET') return route.fulfill({ status: 200, headers, body: JSON.stringify({ jobs: savedJobs }) });
     if (target.pathname === '/api/jobs' && request.method() === 'POST') {
       jobStatus = 'queued';
@@ -622,21 +731,81 @@ try {
 
   check((await text(mockPage, '.engine-status b')) === 'ONLINE', 'Online engine reports ONLINE on LOAD', await text(mockPage, '.engine-status b'));
   check((await mockPage.locator('.mode-key[data-mode="engine"]').getAttribute('class')).includes('is-online'), 'Engine key LED shows the online state');
-  check(await mockPage.locator('.model-key', { hasText: 'DeFormer-M' }).isDisabled(), 'Uninstalled checkpoint key is disabled when online');
+  check(await mockPage.locator('.model-key', { hasText: 'DeFormer-M' }).isEnabled(), 'Uninstalled checkpoint key is selectable when online');
   check((await text(mockPage, '.model-readout > b')).toUpperCase().includes('DEFORMER-S'), 'Installed default checkpoint stays selected');
+  await mockPage.waitForSelector('.recent-card');
+  check((await mockPage.locator('.recent-card').count()) === 1, 'LOAD recent tray lists openable saved takes only', `${await mockPage.locator('.recent-card').count()} cards`);
+  check((await text(mockPage, '.recent-card')).toLowerCase().includes('midnight rain'), 'Recent tray shows the newest openable take', await text(mockPage, '.recent-card'));
   await mockPage.screenshot({ path: shotPath('10-load-online-1440.png') });
+
+  // Reopen the saved take straight from the LOAD recent tray.
+  await mockPage.locator('.recent-card', { hasText: 'Midnight Rain' }).click();
+  const reopened = await mockPage
+    .waitForSelector('.mix-scope .scope-lanes', { timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  check(reopened, 'Clicking a recent take opens it on the MIX face');
+  if (reopened) {
+    check((await text(mockPage, '.scope-meta')).includes('MIDNIGHT RAIN'), 'Reopened recent take shows its title in the scope', await text(mockPage, '.scope-meta'));
+    check((await text(mockPage, '.scope-kicker')).includes('SEPARATED LOCALLY'), 'Reopened job is labelled as DeFormer output');
+    check((await mockPage.locator('.scope-lanes .lane-label').count()) === 12, 'Reopened recent take shows all twelve traces');
+    await mockPage.screenshot({ path: shotPath('10a-mix-reopened-1440.png') });
+  }
+  await mockPage.locator('.mode-key[data-mode="load"]').click();
+  await mockPage.waitForSelector('.load-grid');
+  await mockPage.waitForTimeout(250);
+  check(await mockPage.locator('.recent-card.is-current').isVisible(), 'LOAD recent tray shows the session on the platter');
+  check((await text(mockPage, '.recent-card.is-current')).toUpperCase().includes('MIDNIGHT RAIN'), 'On-the-platter card names the open take', await text(mockPage, '.recent-card.is-current'));
+
+  // Download the missing DeFormer-M checkpoint from the LOAD face.
+  await mockPage.locator('.model-key', { hasText: 'DeFormer-M' }).click();
+  await mockPage.waitForTimeout(150);
+  check((await text(mockPage, '.model-readout > b')).toUpperCase().includes('DEFORMER-M'), 'Missing checkpoint can be selected on LOAD');
+  check(await mockPage.locator('.checkpoint-module .dl-box').isVisible(), 'Missing checkpoint shows an in-app download key');
+  check((await text(mockPage, '.separate-key')).includes('DOWNLOAD DEFORMER-M'), 'Main action key turns into Download for a missing checkpoint', await text(mockPage, '.separate-key'));
+  await mockPage.locator('.separate-key').click();
+  const downloading = await mockPage
+    .waitForSelector('.checkpoint-module .dl-bar[role="progressbar"]', { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(downloading, 'Download key starts the checkpoint download with a progress bar');
+  check((await text(mockPage, '.separate-key')).includes('DOWNLOADING'), 'Main action key shows download progress', await text(mockPage, '.separate-key'));
+  await mockPage.waitForTimeout(150);
+  await mockPage.screenshot({ path: shotPath('10b-load-downloading-1440.png') });
+  const installed = await mockPage
+    .waitForFunction(
+      () => {
+        const key = document.querySelector('.engine-module .separate-key');
+        return !!key && (key.textContent || '').toLowerCase().includes('separate 12 stems');
+      },
+      null,
+      { timeout: 12000 },
+    )
+    .then(() => true)
+    .catch(() => false);
+  check(installed, 'Finished download switches the main key back to Separate 12 stems');
+  check(!(await mockPage.locator('.model-key', { hasText: 'DeFormer-M' }).getAttribute('class')).includes('is-missing'), 'Downloaded checkpoint is marked installed');
 
   await mockPage.locator('.mode-key[data-mode="engine"]').click();
   await mockPage.waitForSelector('.engine-service');
   await mockPage.waitForTimeout(400);
   check(await mockPage.locator('.engine-pill.tone-ok').isVisible(), 'ENGINE shows the online status pill');
   check((await mockPage.locator('.engine-setup .spec-tile').count()) === 3, 'ENGINE shows three compute/checkpoint/decoder tiles');
-  check(await mockPage.locator('.model-missing').isVisible(), 'ENGINE lists the missing checkpoints with install commands');
-  check(await mockPage.locator('.model-row-svc', { hasText: 'DeFormer-M' }).isDisabled(), 'Missing checkpoint rows are disabled when online');
-  await mockPage.screenshot({ path: shotPath('10b-engine-online-1440.png') });
-  await mockPage.locator('.engine-service').evaluate((el) => el.scrollTo(0, 300));
-  await mockPage.waitForTimeout(250);
-  await mockPage.screenshot({ path: shotPath('10c-engine-online-scrolled-1440.png') });
+  check((await text(mockPage, '.model-row-svc.is-selected')).toUpperCase().includes('DEFORMER-M'), 'Downloaded checkpoint is the selected ENGINE row');
+  check((await mockPage.locator('.model-row-svc', { hasText: 'DeFormer-S' }).locator('.model-installed').count()) === 1, 'Installed rows carry an Installed badge');
+  check((await mockPage.locator('.model-row-svc .model-row-pick[aria-pressed="true"]').count()) === 1, 'Exactly one ENGINE row is selected');
+  const paperRow = mockPage.locator('.model-row-svc', { hasText: 'DeFormer paper' }).first();
+  check(await paperRow.locator('.dl-start').isVisible(), 'Missing ENGINE row offers an inline Download key');
+  check(!(await paperRow.locator('.model-row-pick').isDisabled()), 'Missing ENGINE row stays selectable');
+  check((await text(mockPage, '.model-missing')).includes('Hit Download'), 'ENGINE explains in-app checkpoint downloads', await text(mockPage, '.model-missing'));
+  await mockPage.screenshot({ path: shotPath('10c-engine-online-1440.png') });
+  await paperRow.locator('.dl-start').click();
+  await mockPage.waitForTimeout(350);
+  check(await paperRow.locator('.dl-inline .dl-bar[role="progressbar"]').isVisible(), 'Inline ENGINE download shows live progress');
+  await mockPage.screenshot({ path: shotPath('10d-engine-downloading-1440.png') });
+  await paperRow.locator('.dl-cancel').click();
+  await mockPage.waitForTimeout(450);
+  check((await paperRow.locator('.dl-start').innerText()).toUpperCase().includes('RETRY'), 'Cancelling an ENGINE download offers a Retry key', await paperRow.locator('.dl-start').innerText());
 
   // TAKES face with saved jobs from the mocked engine.
   await mockPage.locator('.mode-key[data-mode="takes"]').click();
@@ -689,9 +858,13 @@ try {
     if (cancelled) {
       check((await text(mockPage, '.process-service .service-head h1')).toUpperCase().includes('CANCELLED'), 'Cancelled headline is shown');
       await mockPage.screenshot({ path: shotPath('11c-processing-cancelled-1440.png') });
-      await mockPage.getByRole('button', { name: 'Back to load', exact: true }).click();
+      // A session is open (the reopened recent take), so the dismiss key returns to it.
+      await mockPage.getByRole('button', { name: 'Back to the mix', exact: true }).click();
       await mockPage.waitForTimeout(300);
-      check(await mockPage.locator('.load-grid').isVisible(), 'Back to load returns to the LOAD face');
+      check(await mockPage.locator('.mix-scope .scope-lanes').isVisible(), 'Dismissing a cancelled job with an open session returns to the MIX face');
+      await mockPage.locator('.mode-key[data-mode="load"]').click();
+      await mockPage.waitForSelector('.load-grid');
+      check(await mockPage.locator('.recent-card.is-current').isVisible(), 'LOAD still keeps the open take in the recent tray');
     }
   }
 
