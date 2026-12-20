@@ -79,19 +79,28 @@ with tabs. Mockups and the direction record live in `design-mockups/` (gitignore
   **Load, Mix, Takes, Engine, Manual** — with an LED on the active face. The Engine key LED doubles as a live engine
   lamp (mint online, amber starting/checking, red offline).
 - **LOAD face:** input bay with platter (tap to choose or drop a file on it), **Load demo** and **Choose a file**
-  keys; signal-map scope with one mix fanning into twelve labelled traces; checkpoint module (four model keys plus
-  cSDR/params/download readout); local engine module (status, input → windows → 12 stems flow, overlap and batch
-  keys, **Separate 12 stems**); and the “Twelve, not four.” well with twelve keep toggles (All 12) and four facts.
-- **MIX face:** recessed scope (timecode / session meta, focused-stem bar waveform drawn from real decoded peaks,
-  master VU) → control row (rewind, Play/Pause, Loop, scene keys, Export) → twelve vertical channel strips (colour
-  cap focuses the scope; vertical fader, LED meter, dB readout, pan, M/S keys, quick stem take) → practice rail
-  (loop 2 bars / Clear, speed, transpose, click + BPM). Clicking the scope seeks; dragging ≥6 px sets a loop.
+  keys, plus a **Recent takes** tray: the session on the platter and the newest openable saved separations from
+  the local engine (title, length, stems, model, relative time, quick **Open in Mix**), with **All takes** opening
+  the Takes face. The tray loads as soon as the engine is online, not only when Takes is opened. Signal-map scope
+  with one mix fanning into twelve labelled traces; checkpoint module (four model keys plus cSDR/params/download
+  readout — a missing checkpoint shows a **Download** key with live progress, retry and cancel, and the local engine
+  module's main key turns into **Download DeFormer-M** until it is installed); local engine module (status, input →
+  windows → 12 stems flow, overlap and batch keys, **Separate 12 stems**); and the “Twelve, not four.” well with
+  twelve keep toggles (All 12) and four facts.
+- **MIX face:** recessed scope (timecode / session meta, **All 12 / Focus** trace keys, master VU). The default
+  **All 12** view stacks every stem's real decoded peaks as colour bar traces on one shared timeline — twelve
+  focusable lane codes (DRM … STR) on the left, one playhead and one loop region across all lanes; clicking a code
+  focuses that stem, clicking the lanes seeks and dragging ≥6 px sets a loop. **Focus** brings back the large
+  single-stem bar waveform. Then the control row (rewind, Play/Pause, Loop, scene keys, Export) → twelve vertical
+  channel strips (colour cap focuses the stem and its lane; vertical fader, LED meter, dB readout, pan, M/S keys,
+  quick stem take) → practice rail (loop 2 bars / Clear, speed, transpose, click + BPM).
 - **Working state:** a separation takes over the MIX face with a recessed progress scope, twelve stem slots that
   light as windows finish, and honest copy about window timing; errors and cancellation stay on the same face.
 - **Service panels:** **Takes** (summary tiles, demo card, saved jobs with reopen/delete, offline empty state),
-  **Engine** (four checkpoint rows, engine setup block, Engine URL form, three explainer cards, sources and
-  licence), **Manual** (three moves, first five minutes, transport/loop/click definitions, exports, shortcuts,
-  DeFormer notes and twelve-stem glossary).
+  **Engine** (four checkpoint rows with Installed badges and an inline **Download** key + progress/cancel/retry on
+  missing checkpoints, engine setup block, Engine URL form, three explainer cards, sources and licence), **Manual**
+  (three moves, first five minutes, transport/loop/click definitions, exports, shortcuts, DeFormer notes and
+  twelve-stem glossary).
 - **Dialogs:** the output bay (mixdown / stem pack ZIP, 16/24/32-bit, whole song or loop, normalise) and the engine
   setup dialog share the celadon hardware-dialog style over a dimmed scrim.
 - **Motion:** keys lose their bottom edge and sink 2–3 px on press; live meter bars and the demo progress readout
@@ -123,6 +132,8 @@ with tabs. Mockups and the direction record live in `design-mockups/` (gitignore
 **Engine API**
 
 - `GET /api/health` → `{status, version, device, gpu, torch, cuda, ffmpeg, stems, models[], setup}`
+- `GET /api/models/downloads` → checkpoint download states; `POST /api/models/{id}/download` (streams from Hugging
+  Face, verifies SHA-256, atomic rename); `POST /api/models/{id}/download/cancel`
 - `GET /api/jobs` → recent jobs; `POST /api/jobs` (multipart `file`, `model`, `overlap`, `batch_size`, `stems`)
 - `GET /api/jobs/{id}` → `{status, progress, stage, error, duration, sample_rate, stems[], peaks{}}`
 - `POST /api/jobs/{id}/cancel`, `DELETE /api/jobs/{id}`

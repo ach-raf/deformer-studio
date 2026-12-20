@@ -27,15 +27,15 @@ An NVIDIA GPU with 10 GB+ VRAM is strongly recommended for real separation; CPU 
 
 The interface is a **DeFormer DM-12**: a pale celadon, twelve-channel tabletop de-mixer with deep petrol hardware keys, signal-red accents, a recessed scope screen and five hardware mode keys — **Load, Mix, Takes, Engine, Manual**.
 
-- **Load face** — the input bay: drop a song on the platter (or tap it), **Load demo** / **Choose a file**, a signal map showing one stereo mix fanning out into twelve labelled traces, the checkpoint module (four model keys + readout), the local engine module (status, input → windows → stems flow, overlap/batch keys, **Separate 12 stems**), and the “Twelve, not four.” well with twelve keep toggles.
+- **Load face** - the input bay: drop a song on the platter (or tap it), **Load demo** / **Choose a file**, a **Recent takes** tray listing the session on the platter and the newest saved takes with one-click **Open in Mix** (and **All takes** for the full list), a signal map showing one stereo mix fanning out into twelve labelled traces, the checkpoint module (four model keys + readout, with a **Download** key for missing checkpoints), the local engine module (status, input → windows → stems flow, overlap/batch keys, **Separate 12 stems**), and the "Twelve, not four." well with twelve keep toggles.
 - **Built-in 12-stem demo session** — “Twelvefold Drive”, a 20-second original piece synthesized in the browser. It uses the same buffers, waveforms, transport, mixer and export code as a real separation, so the whole app works with zero setup. Demo sessions are always tagged **Demo edition** on the scope.
 - **Real DeFormer engine** — a small FastAPI service on `127.0.0.1:8765` that runs the official DeFormer checkpoints (`S`, `M`, `paper`, `paper+adv`) on CUDA or CPU, with progress, cancellation, job history and persistence. The Engine key LED doubles as an engine lamp (mint online, amber busy, red offline).
-- **Twelve-strip mixer (Mix face)** — a recessed scope with the focused stem's real waveform peaks (click to seek, drag across to set a loop, master VU), transport keys, scene keys, twelve vertical channel strips (colour cap focuses the scope; fader, LED meter, dB readout, pan, Mute/Solo, quick single-stem WAV take) and a practice rail.
+- **Twelve-strip mixer (Mix face)** - a recessed scope showing all twelve stems' real waveform peaks at once as stacked colour lanes on one shared timeline (click to seek, drag across to set a loop, click a lane code to focus that stem, master VU) with an **All 12 / Focus** trace key to switch to the large single-stem waveform, transport keys, scene keys, twelve vertical channel strips (colour cap focuses the stem; fader, LED meter, dB readout, pan, Mute/Solo, quick single-stem WAV take) and a practice rail.
 - **Practice tools** — loop region (drag across the scope wave, the Loop key, or “2 bars”), tape speed 0.50×–1.25×, transpose ±7 semitones, click track with editable BPM, keyboard shortcuts.
 - **Listening scenes** — Full mix, Rhythm, Band, Cinematic, Voice + strings, plus a Custom chip when you solo by hand.
 - **Export** — the output bay: mixdown WAV or a stem-pack ZIP, 16-bit PCM / 24-bit PCM / 32-bit float, whole song or loop region, optional −1 dBFS mixdown normalization. Native Save dialog in Tauri; regular download on the web.
-- **Takes** — saved separations from the local engine: reopen in Mix or delete without re-running the model; the demo card is always there.
-- **Engine** — compare the four checkpoints with the numbers from Meta's model card, pick the default, manage the engine connection and URL, and read the sources under the hood.
+- **Takes** - saved separations from the local engine: reopen in Mix or delete without re-running the model; the demo card is always there. The **Load** face's Recent takes tray surfaces the newest ones automatically once the engine is online.
+- **Engine** - compare the four checkpoints with the numbers from Meta's model card, pick the default, download missing checkpoints in-app with live progress (cancel/retry; SHA-256 verified from Hugging Face, CC-BY-NC 4.0), manage the engine connection and URL, and read the sources under the hood.
 - **Manual** — three moves, the first five minutes, transport/export details, keyboard shortcuts, the twelve-stem glossary and DeFormer facts.
 - **Working state** — a running separation takes over the Mix face with a recessed progress scope, the twelve stem slots filling as windows finish, and honest timing notes.
 
@@ -75,7 +75,7 @@ pnpm engine
 
 Then press **Recheck connection** on the **Engine** face (or refresh the app). The status pill and the Engine key LED turn green. Pick a checkpoint and stems to keep on the **Load** face, drop a song on the platter, and watch the working state on the **Mix** face while DeFormer works through its 4-second windows.
 
-Use `-Cpu` on Windows (or pass `--cpu` / set `DEFORMER_CPU=1` on Unix) for a CPU-only PyTorch build. Install more checkpoints any time with `pwsh -File scripts/setup-engine.ps1 -Model deformer_m.pt -SkipVenv` or by running the setup script again. Checkpoint URLs and SHA-256 checksums live in [`engine/checkpoints.json`](engine/checkpoints.json).
+Use `-Cpu` on Windows (or pass `--cpu` / set `DEFORMER_CPU=1` on Unix) for a CPU-only PyTorch build. Install more checkpoints any time from the app - select a missing checkpoint on **Load** or press **Download** on its row on the **Engine** face (engine v0.2.0+) - or with `pwsh -File scripts/setup-engine.ps1 -Model deformer_m.pt -SkipVenv`. Checkpoint URLs and SHA-256 checksums live in [`engine/checkpoints.json`](engine/checkpoints.json).
 
 ### Engine configuration
 

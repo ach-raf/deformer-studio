@@ -6,7 +6,7 @@ The engine is a small FastAPI process that wraps Meta's DeFormer checkpoints and
 
 ```
 engine/
-├─ server.py              FastAPI app: jobs, health, CORS, ffmpeg decode, persistence
+├─ server.py              FastAPI app: jobs, health, checkpoint downloads, CORS, ffmpeg decode, persistence
 ├─ runner.py              DeFormer loading + progress-aware overlap-add separation
 ├─ requirements.txt       Engine web-stack dependencies (torch installed separately)
 ├─ checkpoints.json       Checkpoint URLs, SHA-256 hashes and sizes
@@ -39,6 +39,8 @@ The installer bundles a pinned `uv.exe` and `scripts/bootstrap-engine.ps1`. Clic
 5. Downloads `deformer_s.pt` from Hugging Face into `.data/checkpoints` and verifies its SHA-256 from `checkpoints.json`.
 6. Runs a smoke import and starts the engine.
 
+More checkpoints (`DeFormer-M`, `DeFormer paper`, `DeFormer paper + adv`) can be downloaded later from the app itself: press **Download** on the missing checkpoint in the **Engine** face, or select it in the **Load** checkpoint module where the main key turns into **Download**. Progress, cancellation and checksum verification are handled by the engine's `/api/models/*` endpoints.
+
 Progress is written to `setup-status.json`; the UI polls the `engine_setup_status` command. Auto-start on launch never initiates this download — only a click on **Start engine** does. If setup is interrupted or fails after the virtualenv was created, clicking **Start engine** again resumes it; the virtualenv is not treated as ready until `setup-complete` exists. Set `DEFORMER_UV` to override the bundled installer, or `DEFORMER_PYTHON` / `DEFORMER_ENGINE_DIR` to use an existing prepared environment.
 
 ### Development checkout
@@ -50,7 +52,8 @@ pwsh -File scripts/setup-engine.ps1
 # Windows, CPU only
 pwsh -File scripts/setup-engine.ps1 -Cpu
 
-# More checkpoints later
+# More checkpoints later: press Download on the checkpoint in the app (Engine v0.2.0+),
+# or fetch one from the terminal:
 pwsh -File scripts/setup-engine.ps1 -Model deformer_m.pt -SkipVenv
 ```
 
@@ -89,6 +92,7 @@ Useful environment variables:
 | `DEFORMER_DEVICE` | auto | `cpu`, `cuda`, `cuda:0` |
 | `DEFORMER_DATA_DIR` | `engine/.data` | Jobs + default checkpoints dir |
 | `DEFORMER_CHECKPOINT_DIR` | `<data>/checkpoints` | Checkpoint directory |
+| `DEFORMER_CHECKPOINT_MANIFEST` | `engine/checkpoints.json` | Manifest of checkpoint URLs, SHA-256 checksums and sizes used by in-app downloads |
 | `DEFORMER_ALLOWED_ORIGINS` | local dev + Tauri origins | Comma-separated exact origins; no wildcard by default |
 | `DEFORMER_MAX_UPLOAD_MB` | `1024` | Upload limit |
 | `DEFORMER_FFMPEG` | `ffmpeg` | Path to the ffmpeg binary |
@@ -109,7 +113,7 @@ Default CORS origins: `http://localhost:1420`, `http://127.0.0.1:1420`, `http://
 ```json
 {
   "status": "ok",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "device": "cuda",
   "gpu": "NVIDIA GeForce RTX 3060",
   "vram_gb": 12.0,
@@ -125,6 +129,31 @@ Default CORS origins: `http://localhost:1420`, `http://127.0.0.1:1420`, `http://
   ]
 }
 ```
+
+### `GET /api/models/downloads`
+
+Returns the download state of every checkpoint in `MODEL_FILES`, whether or not a download was ever started:
+
+```json
+{
+  "downloads": [
+    { "id": "deformer_m", "file": "deformer_m.pt", "label": "DeFormer-M", "status": "downloading", "progress": 42.5,
+      "downloaded_bytes": 247463936, "total_bytes": 582000000, "error": null, "started_at": 1797807249.9, "finished_at": null },
+    { "id": "deformer_s", "file": "deformer_s.pt", "label": "DeFormer-S", "status": "installed", "progress": 100.0,
+      "downloaded_bytes": 184163829, "total_bytes": 176000000, "error": null, "started_at": null, "finished_at": null }
+  ]
+}
+```
+
+Statuses: `idle`, `queued`, `downloading`, `verifying`, `installed`, `error`, `cancelled`. A checkpoint that exists in the checkpoint folder is always reported `installed`.
+
+### `POST /api/models/{model_id}/download`
+
+Starts a background download of that checkpoint from the URL in `checkpoints.json` (`Deformer-S` is installed by first-run setup; the other three are fetched on demand). Returns `202` with the download state, `200` when it is already installed (no-op), or `404` for an unknown model. Calling it again while a download is running returns the current state. The file streams to `<file>.part` in the checkpoint folder, is verified against the manifest SHA-256, and only then atomically renamed to `<file>.pt` — a partial or corrupt file is never visible to the runner. Failed checksum verification discards the partial file and reports `status: "error"`. Stale `.part` files are removed when the engine starts.
+
+### `POST /api/models/{model_id}/download/cancel`
+
+Signals the download's cancel event; the worker removes the `.part` file and reports `status: "cancelled"`. Returns `{"download": {...}}`.
 
 ### `POST /api/jobs`
 
@@ -222,7 +251,7 @@ engine/.venv/Scripts/python.exe scripts/benchmark_engine.py --model deformer_s -
 |---|---|
 | UI stays on “Demo mode · engine offline” | Is `pnpm engine` running? Check `http://127.0.0.1:8765/api/health`. In a hosted web build, check the origin is in `DEFORMER_ALLOWED_ORIGINS` and the engine URL in Models matches. In the installed desktop app, open **Engine & models** and click **Start engine**. |
 | First-run setup failed | Open **Engine & models**: the error and log path are shown under the status. Read `setup.log` (and `setup-console.log` for raw process output) in `%LOCALAPPDATA%\studio.deformer.desktop\engine\.data`; the usual cause is no internet access or a proxy blocking PyTorch/Hugging Face. Click **Start engine** again to resume. |
-| `checkpoint is not installed` | Development checkout: `pwsh -File scripts/setup-engine.ps1 -Model deformer_s.pt`. Installed app: place the `.pt` file in the checkpoint folder shown under Engine & models. |
+| `checkpoint is not installed` | Select the checkpoint on the **Load** or **Engine** face and press its **Download** key (engine v0.2.0+ fetches it from Hugging Face and verifies the SHA-256). With an older engine, restart/update it; as a fallback run `pwsh -File scripts/setup-engine.ps1 -Model deformer_s.pt` or place the `.pt` file in the checkpoint folder shown under Engine. |
 | CUDA out of memory | Low-memory chunking is automatic under 38 GB. Keep batch size 1, close other GPU apps, try DeFormer-S or 25% overlap, set `DEFORMER_COMPILE_NORM=0` (saves ~2 GB of workspace), or lower `DEFORMER_SLOT_CHUNK` to 1 and `DEFORMER_ATTN_CHUNK`/`DEFORMER_MLP_CHUNK` to 8/12; `DEFORMER_DEVICE=cpu` always works (slowly). |
 | First job of a session is slower | It loads the checkpoint and, on 10 GB+ CUDA GPUs with Triton installed, compiles the norm+RoPE kernel for each shape (a few seconds). Later jobs in the same engine session reuse the compiled kernels. Set `DEFORMER_COMPILE_NORM=0` to skip compilation entirely. |
 | `No solution found ... torch` during setup | Use the script's matching torch/torchaudio versions (2.11.0, CUDA 12.8) or pass `-Cpu`. |
