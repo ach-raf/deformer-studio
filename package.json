@@ -1,7 +1,7 @@
 {
   "name": "deformer-studio",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "A 12-stem music workstation for Meta's DeFormer model — web and desktop.",
   "repository": {
