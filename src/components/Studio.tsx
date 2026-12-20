@@ -13,6 +13,7 @@ import { clamp, formatBytes, formatGainDb, formatTime, panLabel, transposeLabel 
 import { saveBinary } from '../lib/tauri';
 import { exportFilename, renderStem } from '../lib/wav';
 import type { MeterSubscriber, MixState, SessionData, StemMixState, StemName } from '../types';
+import { AllLanesWave } from './AllLanesWave';
 import { ChannelStrip } from './ChannelStrip';
 import { ExportDialog } from './ExportDialog';
 import { ScopeWave } from './ScopeWave';
@@ -105,6 +106,18 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
 
   const orderedStems = useMemo(() => STEM_ORDER.filter((stem) => session.stems.includes(stem)), [session.stems]);
   const [focusStem, setFocusStem] = useState<StemName>(() => STEM_ORDER.find((stem) => session.stems.includes(stem)) ?? 'drums');
+  // All twelve traces are visible at once by default; FOCUS keeps the old single-stem big trace one key away.
+  const [scopeView, setScopeView] = useState<'all' | 'focus'>('all');
+
+  const handleScopeView = useCallback((next: 'all' | 'focus') => {
+    setScopeView(next);
+    console.info('[deformer-studio] Scope trace view changed.', { view: next });
+  }, []);
+
+  const handleFocusStem = useCallback((stem: StemName) => {
+    setFocusStem(stem);
+    console.info('[deformer-studio] Stem focused from the all-lanes scope.', { stem });
+  }, []);
 
   // Load the session graph once per mounted Studio and wire engine events.
   useEffect(() => {
@@ -273,6 +286,14 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
 
   const soloedStems = useMemo(() => orderedStems.filter((stem) => mix[stem].solo), [orderedStems, mix]);
   const anySolo = soloedStems.length > 0;
+  const audibleByStem = useMemo(() => {
+    const map = {} as Record<StemName, boolean>;
+    for (const stem of orderedStems) {
+      const state = mix[stem];
+      map[stem] = !state.muted && state.volume > 0.0005 && (!anySolo || state.solo);
+    }
+    return map;
+  }, [orderedStems, mix, anySolo]);
   const activePreset = anySolo
     ? STEM_PRESETS.find(
         (preset) =>
@@ -314,7 +335,7 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
           <div className="scope-time">
             <div className="scope-kicker">
               <span className="rec" aria-hidden="true" /> {isDemo ? 'DEMO EDITION' : 'SEPARATED LOCALLY'} ·{' '}
-              <span>SCOPE · {focusMeta.short.toUpperCase()}</span>
+              <span>SCOPE · {scopeView === 'all' ? `ALL ${orderedStems.length}` : focusMeta.short.toUpperCase()}</span>
             </div>
             <div className="scope-clock" aria-live="off">
               <b>{formatTime(transport.position, true)}</b>
@@ -326,22 +347,61 @@ export function Studio({ session, mix, setMix, defaultBitDepth, defaultNormalize
               {hasMusicalKey ? <span>{session.musicalKey.toUpperCase()}</span> : null}
               <span>{transport.playing ? 'PLAYING' : 'STOPPED'}</span>
             </div>
+            <div className="trace-keys" role="group" aria-label="Scope trace view">
+              <span className="trace-keys-label">Trace</span>
+              <button
+                type="button"
+                className="trace-key"
+                aria-pressed={scopeView === 'all'}
+                onClick={() => handleScopeView('all')}
+                title="Show all twelve stem waveforms at once"
+              >
+                All {orderedStems.length}
+              </button>
+              <button
+                type="button"
+                className="trace-key"
+                aria-pressed={scopeView === 'focus'}
+                onClick={() => handleScopeView('focus')}
+                title="Show the focused stem large"
+              >
+                Focus
+              </button>
+            </div>
           </div>
 
-          <ScopeWave
-            label={focusMeta.label}
-            peaks={session.peaks[focusStem]}
-            color={focusMeta.color}
-            duration={session.duration}
-            position={transport.position}
-            dimmed={!focusAudible}
-            loopEnabled={transport.loopEnabled}
-            loopStart={transport.loopStart}
-            loopEnd={transport.loopEnd}
-            tag={focusTag}
-            onSeek={handleSeek}
-            onLoopChange={handleScopeLoop}
-          />
+          {scopeView === 'all' ? (
+            <AllLanesWave
+              stems={orderedStems}
+              peaks={session.peaks}
+              duration={session.duration}
+              position={transport.position}
+              focusStem={focusStem}
+              audible={audibleByStem}
+              loopEnabled={transport.loopEnabled}
+              loopStart={transport.loopStart}
+              loopEnd={transport.loopEnd}
+              tag={focusTag}
+              onSeek={handleSeek}
+              onLoopChange={handleScopeLoop}
+              onFocus={handleFocusStem}
+            />
+          ) : (
+            <ScopeWave
+              label={focusMeta.label}
+              peaks={session.peaks[focusStem]}
+              color={focusMeta.color}
+              duration={session.duration}
+              position={transport.position}
+              dimmed={!focusAudible}
+              loopEnabled={transport.loopEnabled}
+              loopStart={transport.loopStart}
+              loopEnd={transport.loopEnd}
+              tag={focusTag}
+              onSeek={handleSeek}
+              onLoopChange={handleScopeLoop}
+            />
+          )}
 
           <MasterVu subscribeMeters={subscribeMeters} />
         </div>

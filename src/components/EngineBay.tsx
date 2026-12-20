@@ -1,9 +1,11 @@
-import { CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
+import { CircleAlert, Download, LoaderCircle, RefreshCw } from 'lucide-react';
 import { MODEL_BY_ID, MODEL_CATALOG } from '../data/stems';
+import { downloadPercent, downloadSummary, isDownloadActive } from '../lib/downloads';
 import { cx } from '../lib/format';
 import { isTauriRuntime } from '../lib/tauri';
 import type { AppSettings } from '../lib/storage';
-import type { EngineHealth } from '../types';
+import type { EngineHealth, EngineModelId, ModelDownloadState } from '../types';
+import { ModelDownloadControl } from './ModelDownloadControl';
 import { gpuSummary, type EngineState } from './EngineStatusPill';
 
 const OVERLAP_OPTIONS: Array<{ value: number; short: string; hint: string }> = [
@@ -25,9 +27,22 @@ interface CheckpointProps {
   onChange: (patch: Partial<AppSettings>) => void;
   health: EngineHealth | null;
   engineState: EngineState;
+  modelDownloads: Record<string, ModelDownloadState>;
+  downloadsSupported: boolean;
+  onDownloadModel: (model: EngineModelId) => void;
+  onCancelDownload: (model: EngineModelId) => void;
 }
 
-export function CheckpointModule({ settings, onChange, health, engineState }: CheckpointProps) {
+export function CheckpointModule({
+  settings,
+  onChange,
+  health,
+  engineState,
+  modelDownloads,
+  downloadsSupported,
+  onDownloadModel,
+  onCancelDownload,
+}: CheckpointProps) {
   const online = engineState === 'online' && !!health;
   const model = MODEL_BY_ID[settings.modelId];
   const healthModel = health?.models.find((entry) => entry.id === settings.modelId);
@@ -35,6 +50,7 @@ export function CheckpointModule({ settings, onChange, health, engineState }: Ch
   const index = MODEL_CATALOG.findIndex((entry) => entry.id === settings.modelId) + 1;
   const tauri = isTauriRuntime();
   const lowVram = !!health && health.vram_gb != null && health.vram_gb <= 13 && settings.modelId === 'deformer_m';
+  const download = modelDownloads[settings.modelId];
 
   return (
     <section className="module checkpoint-module" aria-label="Checkpoint">
@@ -50,17 +66,16 @@ export function CheckpointModule({ settings, onChange, health, engineState }: Ch
             <button
               key={item.id}
               type="button"
-              className="model-key"
+              className={cx('model-key', unavailable && 'is-missing')}
               aria-pressed={settings.modelId === item.id}
-              disabled={unavailable}
               onClick={() => {
                 console.info('[deformer-studio] Checkpoint selected on LOAD face.', { model: item.id });
                 onChange({ modelId: item.id });
               }}
               title={
                 unavailable
-                  ? `${item.label} is not installed on the local engine.`
-                  : `${item.label} — ${item.params} params · ${item.size} · ${item.csdr} cSDR`
+                  ? `${item.label} is not installed on the local engine yet — select it to download ${item.size} from Hugging Face.`
+                  : `${item.label} - ${item.params} params · ${item.size} · ${item.csdr} cSDR`
               }
             >
               <span className="led" aria-hidden="true" />
@@ -78,13 +93,23 @@ export function CheckpointModule({ settings, onChange, health, engineState }: Ch
         </div>
         <span>{model.note}.</span>
       </div>
-      {!modelAvailable ? (
+      {!modelAvailable && downloadsSupported ? (
+        <ModelDownloadControl
+          model={model}
+          state={download}
+          online={online}
+          supported={downloadsSupported}
+          onDownload={() => onDownloadModel(settings.modelId)}
+          onCancel={() => onCancelDownload(settings.modelId)}
+        />
+      ) : null}
+      {!modelAvailable && !downloadsSupported ? (
         <p className="module-warn is-alert" role="alert">
           <CircleAlert size={12} aria-hidden="true" />
           <span>
             {tauri
-              ? `${model.file} is not installed. Only DeFormer-S is installed automatically; add ${model.file} to the checkpoint folder shown in Engine.`
-              : `${model.file} is not installed. Pick an installed model, or run pwsh -File scripts/setup-engine.ps1 -Model ${model.file}.`}
+              ? `${model.file} is not installed. Restart the local engine to update it, or add ${model.file} to the checkpoint folder shown in Engine.`
+              : `${model.file} is not installed. Restart the local engine to update it, or run pwsh -File scripts/setup-engine.ps1 -Model ${model.file}.`}
           </span>
         </p>
       ) : null}
@@ -112,6 +137,9 @@ interface EngineModuleProps {
   onOpenModels: () => void;
   onStartEngine: () => void;
   onSeparate: () => void;
+  modelDownloads: Record<string, ModelDownloadState>;
+  downloadsSupported: boolean;
+  onDownloadModel: (model: EngineModelId) => void;
 }
 
 export function EngineModule({
@@ -125,6 +153,9 @@ export function EngineModule({
   onOpenModels,
   onStartEngine,
   onSeparate,
+  modelDownloads,
+  downloadsSupported,
+  onDownloadModel,
 }: EngineModuleProps) {
   const online = engineState === 'online' && !!health;
   const busy = engineStarting || engineState === 'starting';
@@ -133,6 +164,13 @@ export function EngineModule({
   const tauri = isTauriRuntime();
   const selectedCount = settings.selectedStems ? settings.selectedStems.length : 12;
   const overlapShort = OVERLAP_OPTIONS.find((option) => option.value === settings.overlap)?.short ?? `${settings.overlap * 100}%`;
+  const healthModel = health?.models.find((entry) => entry.id === settings.modelId);
+  const modelMissing = online && !!healthModel && !healthModel.available;
+  const download = modelDownloads[settings.modelId];
+  const downloadActive = isDownloadActive(download);
+  const showDownloadKey = modelMissing && downloadsSupported;
+  const pct = downloadPercent(download);
+  const downloadStep = download?.status === 'verifying' ? 'Verifying checksum…' : download?.status === 'queued' ? 'Queued…' : `Downloading ${pct}%`;
 
   let stateLabel = 'OFFLINE';
   let stateSub = 'Demo still works without it';
@@ -233,15 +271,47 @@ export function EngineModule({
       <p className="opt-note">
         4-second windows · {overlapShort} overlap · {settings.batchSize} window{settings.batchSize > 1 ? 's' : ''} per GPU pass
       </p>
-      <button type="button" className="hkey wide separate-key" onClick={onSeparate}>
-        <span className="stack">
-          <b>Separate 12 stems</b>
-          <small title={`${model.label} · ${overlapShort} overlap · keep ${selectedCount} of 12 stems`}>
-            {model.label} · overlap {settings.overlap} · {selectedCount < 12 ? `keep ${selectedCount}/12` : '12 stems'}
-          </small>
-        </span>
-        <span aria-hidden="true">→</span>
-      </button>
+      {showDownloadKey ? (
+        downloadActive ? (
+          <button type="button" className="hkey wide separate-key dl-key" disabled aria-busy="true">
+            <span className="stack">
+              <b>{downloadStep}</b>
+              <small title={downloadSummary(download)}>{downloadSummary(download)}</small>
+              <span
+                className="key-progress"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct}
+                aria-label={`${model.label} download progress`}
+              >
+                <i style={{ width: `${Math.max(2, pct)}%` }} />
+              </span>
+            </span>
+            <LoaderCircle size={16} className="spin" aria-hidden="true" />
+          </button>
+        ) : (
+          <button type="button" className="hkey wide separate-key signal dl-key" onClick={() => onDownloadModel(settings.modelId)}>
+            <span className="stack">
+              <b>{download?.status === 'error' || download?.status === 'cancelled' ? `Retry ${model.label} download` : `Download ${model.label}`}</b>
+              <small title={`Download ${model.file} from Hugging Face (${model.size})`}>
+                {model.size} · from Hugging Face · then it separates right away
+              </small>
+            </span>
+            <Download size={16} aria-hidden="true" />
+          </button>
+        )
+      ) : (
+        <button type="button" className="hkey wide separate-key" onClick={onSeparate}>
+          <span className="stack">
+            <b>Separate 12 stems</b>
+            <small title={`${model.label} · ${overlapShort} overlap · keep ${selectedCount} of 12 stems`}>
+              {model.label} · overlap {settings.overlap} · {selectedCount < 12 ? `keep ${selectedCount}/12` : '12 stems'}
+            </small>
+          </span>
+          <span aria-hidden="true">→</span>
+        </button>
+      )}
     </section>
   );
 }

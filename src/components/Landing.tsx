@@ -2,9 +2,10 @@ import { useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { FileAudio } from 'lucide-react';
 import { STEM_LIST, STEM_ORDER } from '../data/stems';
 import type { AppSettings } from '../lib/storage';
-import type { EngineHealth, StemName } from '../types';
+import type { EngineHealth, EngineJob, EngineModelId, ModelDownloadState, StemName } from '../types';
 import { CheckpointModule, EngineModule } from './EngineBay';
 import type { EngineState } from './EngineStatusPill';
+import { RecentTakes, type CurrentSessionSummary } from './RecentTakes';
 import { SignalMap } from './SignalMap';
 
 interface DemoProgress {
@@ -27,6 +28,18 @@ interface Props {
   demoLoading: DemoProgress | null;
   onOpenModels: () => void;
   onToast: (tone: 'info' | 'success' | 'error', title: string, detail?: string) => void;
+  jobs: EngineJob[];
+  jobsLoading: boolean;
+  jobsError: string | null;
+  openingJobId: string | null;
+  currentSession: CurrentSessionSummary | null;
+  onOpenJob: (job: EngineJob) => void;
+  onOpenTakes: () => void;
+  onOpenCurrent: () => void;
+  modelDownloads: Record<string, ModelDownloadState>;
+  downloadsSupported: boolean;
+  onDownloadModel: (model: EngineModelId) => void;
+  onCancelDownload: (model: EngineModelId) => void;
 }
 
 const PLATTER_TICKS = Array.from({ length: 12 }, (_, index) => index * 30);
@@ -47,6 +60,18 @@ export function Landing({
   demoLoading,
   onOpenModels,
   onToast,
+  jobs,
+  jobsLoading,
+  jobsError,
+  openingJobId,
+  currentSession,
+  onOpenJob,
+  onOpenTakes,
+  onOpenCurrent,
+  modelDownloads,
+  downloadsSupported,
+  onDownloadModel,
+  onCancelDownload,
 }: Props) {
   const [dragDepth, setDragDepth] = useState(0);
   const depthRef = useRef(0);
@@ -133,6 +158,7 @@ export function Landing({
           <span>Input bay — one song in</span>
           <span>12 stems out</span>
         </div>
+        <div className="input-main">
         <button
           type="button"
           className="platter"
@@ -181,13 +207,35 @@ export function Landing({
         <p className="silk-note">
           STAYS ON THIS MACHINE · SENT ONLY TO 127.0.0.1 · MAX 1 GB · DEMO SYNTHESIZED IN YOUR BROWSER, NOT DEFORMER OUTPUT
         </p>
+        </div>
+
+        <RecentTakes
+          jobs={jobs}
+          loading={jobsLoading}
+          error={jobsError}
+          engineOnline={online}
+          openingJobId={openingJobId}
+          currentSession={currentSession}
+          onOpenCurrent={onOpenCurrent}
+          onOpenJob={onOpenJob}
+          onOpenTakes={onOpenTakes}
+        />
       </div>
 
       <div className="load-side">
         <SignalMap engineState={engineState} engineStarting={engineStarting} overlap={settings.overlap} />
 
         <div className="load-modules">
-          <CheckpointModule settings={settings} onChange={onSettingsChange} health={health} engineState={engineState} />
+          <CheckpointModule
+            settings={settings}
+            onChange={onSettingsChange}
+            health={health}
+            engineState={engineState}
+            modelDownloads={modelDownloads}
+            downloadsSupported={downloadsSupported}
+            onDownloadModel={onDownloadModel}
+            onCancelDownload={onCancelDownload}
+          />
           <EngineModule
             settings={settings}
             onChange={onSettingsChange}
@@ -199,6 +247,9 @@ export function Landing({
             onOpenModels={onOpenModels}
             onStartEngine={onStartEngine}
             onSeparate={handleSeparate}
+            modelDownloads={modelDownloads}
+            downloadsSupported={downloadsSupported}
+            onDownloadModel={onDownloadModel}
           />
         </div>
 

@@ -11,7 +11,9 @@ import {
   transposeLabel,
 } from '../src/lib/format';
 import { normalizeEngineUrl } from '../src/lib/storage';
-import type { MixState, SessionData, StemName } from '../src/types';
+import { downloadPercent, downloadSummary, isDownloadActive } from '../src/lib/downloads';
+import { isJobActive, jobStatusLabel, jobTimestamp, sortJobsByRecent } from '../src/lib/jobs';
+import type { EngineJob, MixState, ModelDownloadState, SessionData, StemName } from '../src/types';
 
 function fakeBuffer(samplesPerChannel: number[][], sampleRate = 1000): AudioBuffer {
   const channels = samplesPerChannel.map((data) => Float32Array.from(data));
@@ -212,5 +214,83 @@ describe('formatting and utility helpers', () => {
 
   it('encodes bytes as base64', () => {
     expect(bytesToBase64(Uint8Array.from([72, 105, 33]))).toBe('SGkh');
+  });
+});
+
+function makeJob(patch: Partial<EngineJob> & { id: string }): EngineJob {
+  return {
+    status: 'done',
+    stage: 'Done',
+    progress: 100,
+    filename: `${patch.id}.mp3`,
+    title: patch.id,
+    model: 'deformer_s',
+    model_label: 'DeFormer-S',
+    created_at: 1000,
+    ...patch,
+  };
+}
+
+describe('saved takes helpers', () => {
+  it('orders jobs by finish time, falling back to creation time, without mutating the input', () => {
+    const jobs = [
+      makeJob({ id: 'old', created_at: 100, finished_at: 200 }),
+      makeJob({ id: 'new', created_at: 900, finished_at: 950 }),
+      makeJob({ id: 'running', created_at: 800, status: 'separating', stage: 'Separating', progress: 40.4 }),
+    ];
+    const sorted = sortJobsByRecent(jobs);
+    expect(sorted.map((job) => job.id)).toEqual(['new', 'running', 'old']);
+    expect(jobs.map((job) => job.id)).toEqual(['old', 'new', 'running']);
+    expect(jobTimestamp(sorted[0])).toBe(950_000);
+  });
+
+  it('labels job states for chips and flags active work', () => {
+    expect(jobStatusLabel(makeJob({ id: 'done' }))).toBe('Ready');
+    expect(jobStatusLabel(makeJob({ id: 'err', status: 'error' }))).toBe('Failed');
+    expect(jobStatusLabel(makeJob({ id: 'stop', status: 'cancelled' }))).toBe('Cancelled');
+    expect(jobStatusLabel(makeJob({ id: 'run', status: 'separating', stage: 'Separating', progress: 41.6 }))).toBe('Separating · 42%');
+    expect(isJobActive(makeJob({ id: 'q', status: 'queued' }))).toBe(true);
+    expect(isJobActive(makeJob({ id: 'done' }))).toBe(false);
+  });
+});
+
+function makeDownload(patch: Partial<ModelDownloadState>): ModelDownloadState {
+  return {
+    id: 'deformer_s',
+    file: 'deformer_s.pt',
+    label: 'DeFormer-S',
+    status: 'idle',
+    progress: 0,
+    ...patch,
+  };
+}
+
+describe('checkpoint download helpers', () => {
+  it('treats queued, downloading and verifying as active states', () => {
+    expect(isDownloadActive(makeDownload({ status: 'downloading' }))).toBe(true);
+    expect(isDownloadActive(makeDownload({ status: 'verifying' }))).toBe(true);
+    expect(isDownloadActive(makeDownload({ status: 'idle' }))).toBe(false);
+    expect(isDownloadActive(makeDownload({ status: 'error' }))).toBe(false);
+    expect(isDownloadActive(null)).toBe(false);
+  });
+
+  it('rounds and clamps progress, with installed pinned at 100', () => {
+    expect(downloadPercent(makeDownload({ status: 'downloading', progress: 42.6 }))).toBe(43);
+    expect(downloadPercent(makeDownload({ status: 'downloading', progress: 140 }))).toBe(100);
+    expect(downloadPercent(makeDownload({ status: 'downloading', progress: -3 }))).toBe(0);
+    expect(downloadPercent(makeDownload({ status: 'installed', progress: 0 }))).toBe(100);
+    expect(downloadPercent(undefined)).toBe(0);
+  });
+
+  it('summarises each download state for the UI', () => {
+    expect(downloadSummary(makeDownload({ status: 'downloading', progress: 50, downloaded_bytes: 1024 * 1024 * 291, total_bytes: 1024 * 1024 * 582 }))).toBe(
+      '50% · 291 MB of 582 MB',
+    );
+    expect(downloadSummary(makeDownload({ status: 'downloading', progress: 12, downloaded_bytes: 2048 }))).toBe('12% · 2.0 KB');
+    expect(downloadSummary(makeDownload({ status: 'verifying', progress: 100 }))).toBe('Verifying checksum…');
+    expect(downloadSummary(makeDownload({ status: 'installed', progress: 100 }))).toBe('Installed');
+    expect(downloadSummary(makeDownload({ status: 'error', error: 'Checksum mismatch' }))).toBe('Download failed: Checksum mismatch');
+    expect(downloadSummary(makeDownload({ status: 'cancelled' }))).toBe('Download cancelled');
+    expect(downloadSummary(undefined, 582 * 1024 * 1024)).toBe('582 MB');
   });
 });

@@ -3,6 +3,7 @@ import type {
   EngineJob,
   EngineJobCreated,
   EngineModelId,
+  ModelDownloadState,
   SessionData,
   StemName,
 } from '../types';
@@ -79,6 +80,25 @@ export class EngineClient {
   async listJobs(): Promise<EngineJob[]> {
     const payload = await this.request<{ jobs: EngineJob[] }>('/api/jobs');
     return payload.jobs ?? [];
+  }
+
+  /** Checkpoint download states for all four checkpoints. Throws EngineError(status 404) on engine < 0.2.0. */
+  async listModelDownloads(): Promise<ModelDownloadState[]> {
+    const payload = await this.request<{ downloads: ModelDownloadState[] }>('/api/models/downloads', undefined, 4000);
+    return payload.downloads ?? [];
+  }
+
+  /** Ask the local engine to download a checkpoint from Hugging Face (idempotent while running or installed). */
+  async startModelDownload(modelId: EngineModelId): Promise<ModelDownloadState> {
+    return this.request<ModelDownloadState>(`/api/models/${encodeURIComponent(modelId)}/download`, { method: 'POST' });
+  }
+
+  async cancelModelDownload(modelId: EngineModelId): Promise<ModelDownloadState> {
+    const payload = await this.request<{ download: ModelDownloadState }>(
+      `/api/models/${encodeURIComponent(modelId)}/download/cancel`,
+      { method: 'POST' },
+    );
+    return payload.download;
   }
 
   async getJob(jobId: string): Promise<EngineJob> {

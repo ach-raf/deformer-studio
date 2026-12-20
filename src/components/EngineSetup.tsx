@@ -12,13 +12,24 @@ export interface EngineSetupProps {
   engineUrl: string;
   onRefresh: () => void;
   onStartEngine: () => void;
+  /** True when the engine serves the in-app checkpoint download API (v0.2.0+). */
+  downloadsSupported?: boolean;
 }
 
 /**
  * Engine connection block shared by the Engine dialog and the ENGINE panel.
  * Online: compute / checkpoints / decoder spec tiles and folders. Offline: the three setup steps.
  */
-export function EngineSetup({ health, engineState, engineStarting, engineMessage, engineUrl, onRefresh, onStartEngine }: EngineSetupProps) {
+export function EngineSetup({
+  health,
+  engineState,
+  engineStarting,
+  engineMessage,
+  engineUrl,
+  onRefresh,
+  onStartEngine,
+  downloadsSupported = false,
+}: EngineSetupProps) {
   const tauri = isTauriRuntime();
   const online = engineState === 'online' && !!health;
   const readyModels = health?.models.filter((m) => m.available) ?? [];
@@ -69,9 +80,11 @@ export function EngineSetup({ health, engineState, engineStarting, engineMessage
           <div className="setup-hint">
             <Check size={15} aria-hidden="true" />
             <p>
-              {tauri
-                ? `Engine v${health.version} is ready. Need another checkpoint? Put its .pt file in the checkpoint folder above, then recheck.`
-                : `Engine v${health.version} is ready. Need another checkpoint? Run pwsh -File scripts/setup-engine.ps1 -Model deformer_paper.pt and recheck.`}
+              {downloadsSupported
+                ? `Engine v${health.version} is ready. Need another checkpoint? Hit Download on its row in the Checkpoints list — or drop its .pt file in the checkpoint folder above, then recheck.`
+                : tauri
+                  ? `Engine v${health.version} is ready. Need another checkpoint? Put its .pt file in the checkpoint folder above, then recheck.`
+                  : `Engine v${health.version} is ready. Need another checkpoint? Run pwsh -File scripts/setup-engine.ps1 -Model deformer_paper.pt and recheck.`}
             </p>
           </div>
         </>

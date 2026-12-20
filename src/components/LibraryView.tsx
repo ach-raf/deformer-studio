@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { STEMS } from '../data/stems';
 import { cx, formatBytes, formatDurationShort, formatRelativeTime } from '../lib/format';
+import { isJobActive, jobStatusLabel, jobTimestamp } from '../lib/jobs';
 import type { EngineJob } from '../types';
 
 interface Props {
@@ -27,12 +28,6 @@ interface Props {
   onGoModels: () => void;
   lastJobsUpdated: number | null;
 }
-
-function jobTimestamp(job: EngineJob): number {
-  return (job.finished_at ?? job.created_at) * 1000;
-}
-
-const ACTIVE: EngineJob['status'][] = ['queued', 'loading', 'separating', 'finalizing'];
 
 /** TAKES panel: saved separations on the local engine, the demo card, reopen and delete. */
 export function LibraryView({
@@ -170,7 +165,7 @@ export function LibraryView({
             ) : null}
 
             {jobs.map((job) => {
-              const isActive = ACTIVE.includes(job.status);
+              const isActive = isJobActive(job);
               const done = job.status === 'done';
               const failed = job.status === 'error';
               const stems = job.stems ?? [];
@@ -190,7 +185,7 @@ export function LibraryView({
                     <div className="job-title-row">
                       <h2>{job.title}</h2>
                       <span className={cx('status-chip', done && 'is-done', failed && 'is-error', isActive && 'is-active', job.status === 'cancelled' && 'is-muted')}>
-                        {done ? 'Ready' : failed ? 'Failed' : job.status === 'cancelled' ? 'Cancelled' : job.stage}
+                        {jobStatusLabel(job)}
                       </span>
                     </div>
                     <p className="job-desc">

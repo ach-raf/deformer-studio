@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
-import { AUDIO_ACCEPT, DEFAULT_MODEL, MODEL_BY_ID, STEM_ORDER } from './data/stems';
+import { AUDIO_ACCEPT, MODEL_BY_ID, STEM_ORDER } from './data/stems';
 import { BrandMark } from './components/BrandMark';
 import { EngineModal } from './components/EngineModal';
 import { GuideView } from './components/GuideView';
@@ -11,8 +11,10 @@ import { ProcessingView } from './components/ProcessingView';
 import { Studio } from './components/Studio';
 import { Toasts } from './components/Toasts';
 import { TopBar } from './components/TopBar';
+import type { CurrentSessionSummary } from './components/RecentTakes';
 import { buildDemoSession } from './lib/demoSession';
-import { EngineClient } from './lib/engineClient';
+import { isDownloadActive } from './lib/downloads';
+import { EngineClient, EngineError } from './lib/engineClient';
 import { loadSettings, normalizeEngineUrl, saveSettings, type AppSettings } from './lib/storage';
 import { engineSetupStatus, isTauriRuntime, startEngineNative } from './lib/tauri';
 import type {
@@ -20,6 +22,7 @@ import type {
   EngineJob,
   EngineModelId,
   MixState,
+  ModelDownloadState,
   ProcessingState,
   SessionData,
   StemName,
@@ -81,6 +84,8 @@ export default function App() {
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [libraryUpdated, setLibraryUpdated] = useState<number | null>(null);
   const [openingJobId, setOpeningJobId] = useState<string | null>(null);
+  const [modelDownloads, setModelDownloads] = useState<Record<string, ModelDownloadState>>({});
+  const [downloadsSupported, setDownloadsSupported] = useState(true);
 
   const client = useMemo(() => new EngineClient(settings.engineUrl), [settings.engineUrl]);
   const clientRef = useRef(client);
@@ -104,6 +109,7 @@ export default function App() {
   const engineStartingRef = useRef(false);
   const autoStartAttemptedRef = useRef(false);
   const openingJobRef = useRef(false);
+  const modelDownloadsRef = useRef<Record<string, ModelDownloadState>>({});
 
   useEffect(() => {
     saveSettings(settings);
@@ -146,14 +152,8 @@ export default function App() {
       setHealth(result);
       setEngineState('online');
       setEngineMessage(null);
-      setSettings((prev) => {
-        const selected = result.models.find((model) => model.id === prev.modelId);
-        if (selected?.available) return prev;
-        const fallback = result.models.find((model) => model.available && model.id === DEFAULT_MODEL) ?? result.models.find((model) => model.available);
-        if (!fallback) return prev;
-        console.info('[deformer-studio] Default model is not installed; switching to an available checkpoint.', { from: prev.modelId, to: fallback.id });
-        return { ...prev, modelId: fallback.id as EngineModelId };
-      });
+      // Keep the user's chosen checkpoint even while it is not installed yet: the Load face offers
+      // an in-app download key for it instead of silently switching to another model.
       return result;
     } catch (error) {
       if (!options?.silent) console.warn('[deformer-studio] Engine health check failed.', error);
@@ -264,6 +264,87 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [checkHealth]);
 
+  /** Read checkpoint download states from the engine and react to downloads finishing or failing. */
+  const refreshModelDownloads = useCallback(async () => {
+    try {
+      const list = await clientRef.current.listModelDownloads();
+      setDownloadsSupported(true);
+      const next: Record<string, ModelDownloadState> = {};
+      for (const item of list) next[item.id] = item;
+      const prev = modelDownloadsRef.current;
+      let installed: ModelDownloadState | null = null;
+      let failed: ModelDownloadState | null = null;
+      for (const item of list) {
+        const before = prev[item.id];
+        if (!before || !isDownloadActive(before)) continue;
+        if (item.status === 'installed') installed = item;
+        else if (item.status === 'error') failed = item;
+      }
+      modelDownloadsRef.current = next;
+      setModelDownloads(next);
+      if (installed) {
+        console.info('[deformer-studio] Checkpoint download finished.', { model: installed.id, file: installed.file });
+        pushToast('success', `${installed.label} is ready`, `${installed.file} is installed on the local engine. Hit Separate 12 stems to use it.`);
+        void checkHealth({ silent: true });
+      }
+      if (failed) {
+        console.error('[deformer-studio] Checkpoint download failed.', { model: failed.id, error: failed.error });
+        pushToast('error', `${failed.label} download failed`, failed.error ?? 'The engine could not download the checkpoint file.');
+      }
+    } catch (error) {
+      if (error instanceof EngineError && error.status === 404) {
+        if (downloadsSupported) console.warn('[deformer-studio] Engine does not expose checkpoint downloads yet; restart it to update.');
+        setDownloadsSupported(false);
+        return;
+      }
+      console.warn('[deformer-studio] Could not read checkpoint download states.', error);
+    }
+  }, [checkHealth, downloadsSupported, pushToast]);
+
+  const startModelDownload = useCallback(
+    async (modelId: EngineModelId) => {
+      const meta = MODEL_BY_ID[modelId];
+      console.info('[deformer-studio] Requested checkpoint download.', { model: modelId, file: meta.file, size: meta.size });
+      try {
+        const state = await clientRef.current.startModelDownload(modelId);
+        modelDownloadsRef.current = { ...modelDownloadsRef.current, [modelId]: state };
+        setModelDownloads((prev) => ({ ...prev, [modelId]: state }));
+        if (state.status !== 'installed') {
+          pushToast('info', `Downloading ${meta.label}`, `${meta.size} from Hugging Face — the app stays usable while it downloads.`);
+        }
+      } catch (error) {
+        console.error('[deformer-studio] Could not start the checkpoint download.', error);
+        pushToast('error', 'Could not start the download', error instanceof Error ? error.message : 'The local engine refused the request.');
+      }
+    },
+    [pushToast],
+  );
+
+  const cancelModelDownload = useCallback(
+    async (modelId: EngineModelId) => {
+      const meta = MODEL_BY_ID[modelId];
+      console.info('[deformer-studio] Cancel requested for checkpoint download.', { model: modelId });
+      try {
+        const state = await clientRef.current.cancelModelDownload(modelId);
+        modelDownloadsRef.current = { ...modelDownloadsRef.current, [modelId]: state };
+        setModelDownloads((prev) => ({ ...prev, [modelId]: state }));
+        pushToast('info', `${meta.label} download cancelled`, 'Nothing was saved; start the download again whenever you like.');
+      } catch (error) {
+        console.error('[deformer-studio] Could not cancel the checkpoint download.', error);
+        pushToast('error', 'Could not cancel the download', error instanceof Error ? error.message : 'The local engine did not answer.');
+      }
+    },
+    [pushToast],
+  );
+
+  // Poll checkpoint download progress while the local engine is online.
+  useEffect(() => {
+    if (engineState !== 'online') return;
+    void refreshModelDownloads();
+    const timer = window.setInterval(() => void refreshModelDownloads(), 1000);
+    return () => window.clearInterval(timer);
+  }, [engineState, settings.engineUrl, refreshModelDownloads]);
+
   const refreshEngine = useCallback(async () => {
     setEngineMessage(null);
     const result = await checkHealth();
@@ -299,9 +380,22 @@ export default function App() {
     }
   }, []);
 
+  // Saved takes feed both the TAKES face and the Recent takes tray on the LOAD face.
   useEffect(() => {
-    if (view === 'takes' && engineState === 'online') void loadLibrary();
+    if (engineState === 'online') void loadLibrary({ silent: view !== 'takes' });
   }, [view, engineState, loadLibrary]);
+
+  const currentSessionSummary = useMemo<CurrentSessionSummary | null>(() => {
+    if (!session) return null;
+    return {
+      id: session.id,
+      title: session.title,
+      source: session.source,
+      duration: session.duration,
+      stems: session.stems.length,
+      modelLabel: session.modelLabel,
+    };
+  }, [session]);
 
   const openDemo = useCallback(async () => {
     if (demoBusyRef.current) return;
@@ -381,14 +475,16 @@ export default function App() {
         if (!modelInfo?.available) {
           setProcessing(null);
           setView('load');
-          const checkpointFolder = currentHealth.setup.checkpoints_dir;
+          console.info('[deformer-studio] Selected checkpoint is missing; starting its download instead of separating.', {
+            model: currentSettings.modelId,
+            file: modelMeta.file,
+          });
           pushToast(
-            'error',
-            `${modelMeta.label} is not installed`,
-            isTauriRuntime()
-              ? `Only DeFormer-S is installed automatically. Add ${modelMeta.file} to ${checkpointFolder}, then try again.`
-              : `Run: pwsh -File scripts/setup-engine.ps1 -Model ${modelMeta.file} — then try again.`,
+            'info',
+            `${modelMeta.label} is not installed yet`,
+            `Downloading it (${modelMeta.size}) from Hugging Face now — pick your file again once it finishes.`,
           );
+          await startModelDownload(currentSettings.modelId);
           return;
         }
 
@@ -465,7 +561,7 @@ export default function App() {
         importBusyRef.current = false;
       }
     },
-    [checkHealth, loadLibrary, pushToast],
+    [checkHealth, loadLibrary, pushToast, startModelDownload],
   );
 
   const openJob = useCallback(
@@ -565,6 +661,18 @@ export default function App() {
                   demoLoading={demoLoading}
                   onOpenModels={() => setView('engine')}
                   onToast={pushToast}
+                  jobs={libraryJobs}
+                  jobsLoading={libraryLoading}
+                  jobsError={libraryError}
+                  openingJobId={openingJobId}
+                  currentSession={currentSessionSummary}
+                  onOpenJob={(job) => void openJob(job)}
+                  onOpenTakes={() => navigate('takes')}
+                  onOpenCurrent={() => navigate('mix')}
+                  modelDownloads={modelDownloads}
+                  downloadsSupported={downloadsSupported}
+                  onDownloadModel={(model) => void startModelDownload(model)}
+                  onCancelDownload={(model) => void cancelModelDownload(model)}
                 />
               </section>
             ) : null}
@@ -639,6 +747,10 @@ export default function App() {
                   onChangeEngineUrl={handleEngineUrlChange}
                   onRefresh={() => void refreshEngine()}
                   onStartEngine={() => void startEngine(true)}
+                  modelDownloads={modelDownloads}
+                  downloadsSupported={downloadsSupported}
+                  onDownloadModel={(model) => void startModelDownload(model)}
+                  onCancelDownload={(model) => void cancelModelDownload(model)}
                 />
               </section>
             ) : null}

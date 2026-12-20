@@ -77,6 +77,22 @@ export interface EngineModelInfo {
   size_bytes?: number;
 }
 
+export type ModelDownloadStatus = 'idle' | 'queued' | 'downloading' | 'verifying' | 'installed' | 'error' | 'cancelled';
+
+/** One checkpoint's download state as reported by the local engine (`/api/models/downloads`). */
+export interface ModelDownloadState {
+  id: EngineModelId;
+  file: string;
+  label: string;
+  status: ModelDownloadStatus;
+  progress: number; // 0..100
+  downloaded_bytes?: number;
+  total_bytes?: number | null;
+  error?: string | null;
+  started_at?: number | null;
+  finished_at?: number | null;
+}
+
 export interface EngineHealth {
   status: 'ok';
   version: string;

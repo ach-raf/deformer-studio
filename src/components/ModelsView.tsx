@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { CircleAlert, ExternalLink, Sparkles } from 'lucide-react';
+import { Check, CircleAlert, ExternalLink, Sparkles } from 'lucide-react';
 import { MODEL_BY_ID, MODEL_CATALOG } from '../data/stems';
 import { cx } from '../lib/format';
 import { isTauriRuntime } from '../lib/tauri';
 import type { AppSettings } from '../lib/storage';
-import type { EngineHealth } from '../types';
+import type { EngineHealth, EngineModelId, ModelDownloadState } from '../types';
 import { CodeBlock } from './CopyButton';
 import { EngineSetup } from './EngineSetup';
 import type { EngineState } from './EngineStatusPill';
+import { ModelDownloadControl } from './ModelDownloadControl';
 
 interface Props {
   health: EngineHealth | null;
@@ -20,9 +21,13 @@ interface Props {
   onChangeEngineUrl: (url: string) => void;
   onRefresh: () => void;
   onStartEngine: () => void;
+  modelDownloads: Record<string, ModelDownloadState>;
+  downloadsSupported: boolean;
+  onDownloadModel: (model: EngineModelId) => void;
+  onCancelDownload: (model: EngineModelId) => void;
 }
 
-/** ENGINE panel: pick the default checkpoint, connect the local engine, read the fine print. */
+/** ENGINE panel: pick the default checkpoint, download missing ones, connect the local engine, read the fine print. */
 export function ModelsView({
   health,
   engineState,
@@ -34,6 +39,10 @@ export function ModelsView({
   onChangeEngineUrl,
   onRefresh,
   onStartEngine,
+  modelDownloads,
+  downloadsSupported,
+  onDownloadModel,
+  onCancelDownload,
 }: Props) {
   const [urlDraft, setUrlDraft] = useState(engineUrl);
   useEffect(() => setUrlDraft(engineUrl), [engineUrl]);
@@ -72,41 +81,62 @@ export function ModelsView({
               const status = health?.models.find((entry) => entry.id === model.id);
               const isSelected = settings.modelId === model.id;
               const unavailable = online && !!status && !status.available;
-              const statusText = online ? (unavailable ? 'Not installed' : 'Installed') : 'Engine offline';
+              const download = modelDownloads[model.id];
+              const failed = download?.status === 'error' || download?.status === 'cancelled';
+              const statusText = online ? (unavailable ? (failed ? 'Download failed' : 'Not installed') : 'Installed') : 'Engine offline';
               return (
-                <button
-                  key={model.id}
-                  type="button"
-                  className={cx('model-row-svc', isSelected && 'is-selected', unavailable && 'is-unavailable')}
-                  aria-pressed={isSelected}
-                  disabled={unavailable}
-                  onClick={() => {
-                    console.info('[deformer-studio] Default checkpoint changed in ENGINE panel.', { model: model.id });
-                    onChangeSettings({ modelId: model.id });
-                  }}
-                  title={
-                    unavailable
-                      ? `${model.label} is not installed on the local engine.`
-                      : `${model.label} — ${model.badge} · ${model.params} params · ${model.size} · ${model.csdr} cSDR`
-                  }
-                >
-                  <span className="led" aria-hidden="true" />
-                  <span className="model-row-id">
-                    <b>
-                      {model.label}
-                      {model.recommended ? <span className="table-tag">default</span> : null}
-                    </b>
-                    <small>{model.badge}</small>
-                  </span>
-                  <span className="metric">
-                    <strong>{model.params} · {model.size}</strong>
-                    {model.note}
-                  </span>
-                  <span className="metric">
-                    <strong>{model.csdr} cSDR · no-VDB {model.noVdb}</strong>
-                    {statusText}
-                  </span>
-                </button>
+                <div key={model.id} className={cx('model-row-svc', isSelected && 'is-selected', unavailable && 'is-unavailable')}>
+                  <button
+                    type="button"
+                    className="model-row-pick"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      console.info('[deformer-studio] Default checkpoint changed in ENGINE panel.', { model: model.id });
+                      onChangeSettings({ modelId: model.id });
+                    }}
+                    title={
+                      unavailable
+                        ? `${model.label} — ${model.badge} · ${model.params} params · ${model.size} · ${model.csdr} cSDR — not installed yet, download it here.`
+                        : `${model.label} — ${model.badge} · ${model.params} params · ${model.size} · ${model.csdr} cSDR`
+                    }
+                  >
+                    <span className="led" aria-hidden="true" />
+                    <span className="model-row-id">
+                      <b>
+                        {model.label}
+                        {model.recommended ? <span className="table-tag">default</span> : null}
+                      </b>
+                      <small>{model.badge}</small>
+                    </span>
+                    <span className="metric">
+                      <strong>{model.params} · {model.size}</strong>
+                      {model.note}
+                    </span>
+                    <span className="metric">
+                      <strong>{model.csdr} cSDR · no-VDB {model.noVdb}</strong>
+                      <span className="model-status" title={download?.error ?? undefined}>{statusText}</span>
+                    </span>
+                  </button>
+                  <div className="model-row-action">
+                    {online ? (
+                      unavailable ? (
+                        <ModelDownloadControl
+                          model={model}
+                          state={download}
+                          online={online}
+                          supported={downloadsSupported}
+                          variant="inline"
+                          onDownload={() => onDownloadModel(model.id)}
+                          onCancel={() => onCancelDownload(model.id)}
+                        />
+                      ) : (
+                        <span className="model-installed">
+                          <Check size={13} aria-hidden="true" /> Installed
+                        </span>
+                      )
+                    ) : null}
+                  </div>
+                </div>
               );
             })}
           </div>
@@ -114,15 +144,29 @@ export function ModelsView({
           {missingModels.length > 0 ? (
             <div className="model-missing">
               <span className="mini-label">Not installed on this engine</span>
-              {missingModels.map((model) =>
-                tauri ? (
-                  <p key={model.id} className="svc-copy">
-                    Only DeFormer-S is installed automatically. Add <code>{model.file}</code> to{' '}
-                    <code>{health?.setup.checkpoints_dir ?? 'the checkpoint folder shown below'}</code>, then recheck.
+              {downloadsSupported ? (
+                <p className="svc-copy">
+                  Hit <b>Download</b> on any checkpoint above. The engine fetches it straight from Hugging Face into{' '}
+                  <code>{health?.setup.checkpoints_dir ?? 'the checkpoint folder shown below'}</code> and verifies its
+                  SHA-256 before use. Weights are CC-BY-NC 4.0 and are never bundled with the app.
+                </p>
+              ) : (
+                <>
+                  <p className="svc-copy">
+                    This engine (v{health?.version ?? '0.1.0'}) cannot download checkpoints from the app yet — restart or update
+                    the local engine for in-app downloads, or install one from a terminal:
                   </p>
-                ) : (
-                  <CodeBlock key={model.id} label={`Install ${model.label}`} code={`pwsh -File scripts/setup-engine.ps1 -Model ${model.file}`} />
-                ),
+                  {missingModels.map((model) =>
+                    tauri ? (
+                      <p key={model.id} className="svc-copy">
+                        Add <code>{model.file}</code> to{' '}
+                        <code>{health?.setup.checkpoints_dir ?? 'the checkpoint folder shown below'}</code>, then recheck.
+                      </p>
+                    ) : (
+                      <CodeBlock key={model.id} label={`Install ${model.label}`} code={`pwsh -File scripts/setup-engine.ps1 -Model ${model.file}`} />
+                    ),
+                  )}
+                </>
               )}
             </div>
           ) : null}
@@ -157,6 +201,7 @@ export function ModelsView({
               engineUrl={engineUrl}
               onRefresh={onRefresh}
               onStartEngine={onStartEngine}
+              downloadsSupported={downloadsSupported}
             />
           </section>
 
