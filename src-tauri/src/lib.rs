@@ -17,6 +17,8 @@ pub fn run() {
             engine::start_engine,
             engine::stop_engine,
             engine::engine_setup_status,
+            engine::engine_storage_status,
+            engine::cleanup_legacy_engine,
             engine::save_export_file
         ])
         .setup(|app| {

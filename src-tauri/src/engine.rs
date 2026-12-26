@@ -19,6 +19,42 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const ENGINE_BUNDLE_MARKER: &str = ".bundle-version";
 const SETUP_COMPLETE_MARKER: &str = "setup-complete";
+const RUNTIME_BACKEND_MARKER: &str = "runtime-backend";
+const RUNTIME_BACKEND_VALUE: &str = "rust-0.3.0";
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageItem {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStorageStatus {
+    pub engine_dir: String,
+    pub data_dir: String,
+    pub total_bytes: u64,
+    pub legacy_present: bool,
+    pub legacy_bytes: u64,
+    pub legacy_items: Vec<StorageItem>,
+    pub runtime_bytes: u64,
+    pub checkpoints_bytes: u64,
+    pub takes_bytes: u64,
+    pub cuda_cache_bytes: u64,
+    pub cuda_cache_dir: String,
+    pub runtime_backend: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupResult {
+    pub freed_bytes: u64,
+    pub removed: Vec<String>,
+    pub message: String,
+}
 
 #[derive(Default)]
 pub struct EngineProcess {
@@ -102,6 +138,7 @@ fn app_data_engine_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn copy_dir_all(source: &Path, target: &Path) -> Result<(), String> {
     fs::create_dir_all(target).map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+    // Never copy previous-version junk back out of a bundle (dev checkouts can hold old files).
     let entries = fs::read_dir(source).map_err(|error| format!("Could not read {}: {error}", source.display()))?;
     for entry in entries {
         let entry = entry.map_err(|error| format!("Could not read an entry in {}: {error}", source.display()))?;
@@ -122,6 +159,97 @@ fn copy_dir_all(source: &Path, target: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Delete files left behind by the Python/PyTorch engine of DeFormer Studio <= 0.2.
+fn remove_legacy_bundled_files(target: &Path) {
+    for relative in ["vendor", "fast_attention.py"] {
+        let path = target.join(relative);
+        let removed = if path.is_dir() {
+            fs::remove_dir_all(&path)
+        } else if path.is_file() {
+            fs::remove_file(&path)
+        } else {
+            continue;
+        };
+        match removed {
+            Ok(()) => log_line(&format!("Removed legacy engine file {}.", path.display())),
+            Err(error) => log_line(&format!("Could not remove legacy engine file {}: {error}", path.display())),
+        }
+    }
+}
+
+fn dir_size(path: &Path) -> u64 {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log_line(&format!("Could not read metadata for {}: {error}", path.display()));
+            }
+            return 0;
+        }
+    };
+    if metadata.is_file() {
+        return metadata.len();
+    }
+    if !metadata.is_dir() {
+        return 0;
+    }
+    let mut total = 0u64;
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) => {
+            log_line(&format!("Could not list {}: {error}", path.display()));
+            return 0;
+        }
+    };
+    for entry in entries {
+        match entry {
+            Ok(entry) => total = total.saturating_add(dir_size(&entry.path())),
+            Err(error) => log_line(&format!("Could not read an entry in {}: {error}", path.display())),
+        }
+    }
+    total
+}
+
+fn runtime_backend(data_dir: &Path) -> Option<String> {
+    fs::read_to_string(data_dir.join(RUNTIME_BACKEND_MARKER))
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn runtime_matches(data_dir: &Path) -> bool {
+    runtime_backend(data_dir).as_deref() == Some(RUNTIME_BACKEND_VALUE)
+}
+
+fn cuda_cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            return base.join("DeFormer").join("cuda-12.1.1-cudnn-9.1");
+        }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    home.join(".cache").join("DeFormer").join("cuda-12.1.1-cudnn-9.1")
+}
+
+fn storage_engine_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Ok(explicit) = std::env::var("DEFORMER_ENGINE_DIR") {
+        let path = PathBuf::from(explicit);
+        if !path.as_os_str().is_empty() {
+            return Ok(path);
+        }
+    }
+    if cfg!(debug_assertions) {
+        if let Some(root) = project_root() {
+            let dev = root.join("engine");
+            if dev.is_dir() {
+                return Ok(dev);
+            }
+        }
+    }
+    app_data_engine_dir(app)
 }
 
 /// Installed builds keep their writable engine copy and Python environment under the app's
@@ -146,6 +274,8 @@ fn install_bundled_engine(app: &AppHandle, target: &Path) -> Result<(), String> 
         source.display(),
         target.display()
     ));
+    // Remove files that belonged to the old PyTorch engine before copying the new bundle.
+    remove_legacy_bundled_files(target);
     copy_dir_all(&source, target)?;
     fs::write(&marker, expected).map_err(|error| format!("Could not write {}: {error}", marker.display()))?;
     Ok(())
@@ -460,7 +590,7 @@ fn start_bootstrap(
         started: false,
         preparing: true,
         needs_setup: false,
-        message: "Setting up the local engine. First run downloads Python, PyTorch and DeFormer-S; this can take several minutes.".to_string(),
+        message: "Setting up the local engine. First run downloads the small engine runtime and DeFormer-S (~176 MB).".to_string(),
         pid: Some(pid),
         stage: Some("starting".to_string()),
     })
@@ -525,8 +655,13 @@ pub fn start_engine(
     let venv_python = find_venv_python(&engine_dir);
     // A virtualenv that exists without the completion marker belongs to an interrupted or
     // failed first-run setup. Treat it as unfinished so clicking Start engine resumes setup.
+    // Existing 0.1/0.2 installs also lack the Rust runtime marker: their old PyTorch
+    // environment is replaced by the small wrapper environment on the next Start engine.
+    let legacy_pytorch_install = venv_python.is_some() && !runtime_matches(&data_dir);
     let venv_ready = venv_python.is_some()
-        && (cfg!(debug_assertions) || explicit_engine_dir || data_dir.join(SETUP_COMPLETE_MARKER).is_file());
+        && (cfg!(debug_assertions)
+            || explicit_engine_dir
+            || (data_dir.join(SETUP_COMPLETE_MARKER).is_file() && runtime_matches(&data_dir)));
 
     let python = if let Ok(explicit) = std::env::var("DEFORMER_PYTHON") {
         let path = PathBuf::from(explicit);
@@ -546,11 +681,16 @@ pub fn start_engine(
                 if allow_setup.unwrap_or(true) {
                     return start_bootstrap(&state, &engine_dir, &uv, &data_dir);
                 }
+                let message = if legacy_pytorch_install {
+                    "Engine update needed: click Start engine to switch to the fast Rust CUDA engine and remove the old Python/PyTorch files. Your checkpoints and saved takes are kept.".to_string()
+                } else {
+                    "The local engine is not installed yet. Click Start engine to download the small runtime and DeFormer-S (~176 MB).".to_string()
+                };
                 return Ok(EngineStartResult {
                     started: false,
                     preparing: false,
                     needs_setup: true,
-                    message: "The local engine is not installed yet. Click Start engine to download Python, PyTorch and DeFormer-S (several GB, one time).".to_string(),
+                    message,
                     pid: None,
                     stage: None,
                 });
@@ -624,7 +764,7 @@ pub fn start_engine(
         started: true,
         preparing: false,
         needs_setup: false,
-        message: format!("Engine process started (pid {pid}). Loading PyTorch can take a few seconds..."),
+        message: format!("Engine process started (pid {pid}). Preparing the Rust CUDA engine can take a few seconds..."),
         pid: Some(pid),
         stage: None,
     })
@@ -634,6 +774,166 @@ pub fn start_engine(
 #[tauri::command]
 pub fn engine_setup_status(app: AppHandle, state: State<'_, EngineProcess>) -> EngineSetupStatus {
     setup_status(&app, &state)
+}
+
+fn collect_legacy_items(engine_dir: &Path, data_dir: &Path) -> Vec<StorageItem> {
+    let mut items = Vec::new();
+    let runtime_ok = runtime_matches(data_dir);
+    let venv = engine_dir.join(".venv");
+    if !runtime_ok && venv.exists() {
+        items.push(StorageItem {
+            id: "venv".to_string(),
+            label: "Old Python / PyTorch engine environment".to_string(),
+            path: venv.display().to_string(),
+            bytes: dir_size(&venv),
+        });
+    }
+    let vendor = engine_dir.join("vendor");
+    if vendor.is_dir() {
+        items.push(StorageItem {
+            id: "vendor".to_string(),
+            label: "Old vendored DeFormer Python source".to_string(),
+            path: vendor.display().to_string(),
+            bytes: dir_size(&vendor),
+        });
+    }
+    let fast_attention = engine_dir.join("fast_attention.py");
+    if fast_attention.is_file() {
+        items.push(StorageItem {
+            id: "fast_attention".to_string(),
+            label: "Old PyTorch attention module".to_string(),
+            path: fast_attention.display().to_string(),
+            bytes: dir_size(&fast_attention),
+        });
+    }
+    items
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let value = bytes as f64;
+    if value >= GB {
+        format!("{:.2} GB", value / GB)
+    } else if value >= MB {
+        format!("{:.0} MB", value / MB)
+    } else if value >= 1024.0 {
+        format!("{:.0} KB", value / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Disk usage of the engine folder plus any legacy Python/PyTorch files from versions <= 0.2.
+#[tauri::command]
+pub fn engine_storage_status(app: AppHandle) -> Result<EngineStorageStatus, String> {
+    let engine_dir = storage_engine_dir(&app)?;
+    let data_dir = engine_dir.join(".data");
+    let backend = runtime_backend(&data_dir);
+    let legacy_items = collect_legacy_items(&engine_dir, &data_dir);
+    let legacy_bytes: u64 = legacy_items.iter().map(|item| item.bytes).sum();
+    let legacy_venv = legacy_items.iter().any(|item| item.id == "venv");
+    let mut runtime_bytes = dir_size(&engine_dir.join("bin")) + dir_size(&data_dir.join("python"));
+    if !legacy_venv {
+        runtime_bytes = runtime_bytes.saturating_add(dir_size(&engine_dir.join(".venv")));
+    }
+    let checkpoints_bytes = dir_size(&data_dir.join("checkpoints"));
+    let takes_bytes = dir_size(&data_dir.join("jobs"));
+    let cuda_cache = cuda_cache_dir();
+    let cuda_cache_bytes = dir_size(&cuda_cache);
+    let total_bytes = legacy_bytes
+        .saturating_add(runtime_bytes)
+        .saturating_add(checkpoints_bytes)
+        .saturating_add(takes_bytes)
+        .saturating_add(cuda_cache_bytes);
+    Ok(EngineStorageStatus {
+        engine_dir: engine_dir.display().to_string(),
+        data_dir: data_dir.display().to_string(),
+        total_bytes,
+        legacy_present: !legacy_items.is_empty(),
+        legacy_bytes,
+        legacy_items,
+        runtime_bytes,
+        checkpoints_bytes,
+        takes_bytes,
+        cuda_cache_bytes,
+        cuda_cache_dir: cuda_cache.display().to_string(),
+        runtime_backend: backend,
+    })
+}
+
+/// Remove old Python/PyTorch engine files (never checkpoints, takes or the current runtime).
+#[tauri::command]
+pub fn cleanup_legacy_engine(
+    app: AppHandle,
+    state: State<'_, EngineProcess>,
+) -> Result<CleanupResult, String> {
+    let child_running = match state.child.lock() {
+        Ok(guard) => guard.is_some(),
+        Err(error) => return Err(format!("The engine process lock was poisoned: {error}")),
+    };
+    let bootstrap_running = match state.bootstrap.lock() {
+        Ok(guard) => guard.is_some(),
+        Err(error) => return Err(format!("The engine setup lock was poisoned: {error}")),
+    };
+    if engine_is_listening(engine_port()) || child_running || bootstrap_running {
+        return Ok(CleanupResult {
+            freed_bytes: 0,
+            removed: Vec::new(),
+            message: "Stop the local engine before removing old engine files.".to_string(),
+        });
+    }
+    let engine_dir = storage_engine_dir(&app)?;
+    let data_dir = engine_dir.join(".data");
+    let items = collect_legacy_items(&engine_dir, &data_dir);
+    if items.is_empty() {
+        return Ok(CleanupResult {
+            freed_bytes: 0,
+            removed: Vec::new(),
+            message: "No old Python/PyTorch engine files were found.".to_string(),
+        });
+    }
+    let mut freed_bytes = 0u64;
+    let mut removed = Vec::new();
+    let mut failures = Vec::new();
+    for item in items {
+        let path = PathBuf::from(&item.path);
+        let bytes = dir_size(&path);
+        let result = if path.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        match result {
+            Ok(()) => {
+                freed_bytes += bytes;
+                removed.push(item.label.clone());
+                log_line(&format!(
+                    "Removed legacy engine file {} ({} bytes).",
+                    path.display(),
+                    bytes
+                ));
+            }
+            Err(error) => {
+                log_line(&format!("Could not remove legacy engine file {}: {error}", path.display()));
+                failures.push(format!("{}: {error}", item.label));
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(format!(
+            "Some old engine files could not be removed ({}) — see the log for details.",
+            failures.join("; ")
+        ));
+    }
+    Ok(CleanupResult {
+        freed_bytes,
+        removed,
+        message: format!(
+            "Removed old Python/PyTorch engine files and freed {}. Click Start engine to finish updating to the Rust engine.",
+            human_bytes(freed_bytes)
+        ),
+    })
 }
 
 /// Stop the engine process only if this app instance started it.
@@ -755,4 +1055,45 @@ pub fn shutdown_engine(state: &EngineProcess) {
 /// Log file location for the local engine.
 pub fn engine_log_hint(app: &AppHandle) -> Option<PathBuf> {
     engine_data_dir(app).map(|dir| dir.join("engine.log"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_engine_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("deformer-studio-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".venv").join("Lib")).unwrap();
+        fs::create_dir_all(dir.join("vendor").join("DeFormer")).unwrap();
+        fs::create_dir_all(dir.join(".data")).unwrap();
+        fs::write(dir.join("fast_attention.py"), "# old").unwrap();
+        fs::write(dir.join("vendor").join("DeFormer").join("x.py"), "# old").unwrap();
+        fs::write(dir.join(".venv").join("Lib").join("torch.bin"), vec![0u8; 4096]).unwrap();
+        dir
+    }
+
+    #[test]
+    fn legacy_items_cover_old_python_engine_until_migrated() {
+        let dir = temp_engine_dir("legacy");
+        let data = dir.join(".data");
+        let items = collect_legacy_items(&dir, &data);
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, vec!["venv", "vendor", "fast_attention"]);
+        assert!(items[0].bytes >= 4096);
+
+        fs::write(data.join(RUNTIME_BACKEND_MARKER), RUNTIME_BACKEND_VALUE).unwrap();
+        remove_legacy_bundled_files(&dir);
+        let remaining = collect_legacy_items(&dir, &data);
+        assert!(remaining.is_empty(), "current runtime must not be listed as legacy after cleanup");
+        assert!(dir.join(".venv").is_dir(), "the current venv is never touched by legacy cleanup");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_storage_sizes() {
+        assert_eq!(human_bytes(512), "512 B");
+        assert_eq!(human_bytes(5 * 1024 * 1024), "5 MB");
+        assert_eq!(human_bytes(4_500_000_000), "4.19 GB");
+    }
 }

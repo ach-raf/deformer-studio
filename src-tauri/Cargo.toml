@@ -1,6 +1,6 @@
 [package]
 name = "deformer-studio"
-version = "0.2.0"
+version = "0.3.0"
 description = "DeFormer Studio — a local 12-stem music workstation for Meta's DeFormer model"
 authors = ["DeFormer Studio contributors"]
 license = "MIT"
