@@ -36,7 +36,7 @@ from runner import (
     SeparationCancelled,
 )
 
-ENGINE_VERSION = "0.3.0"
+ENGINE_VERSION = "0.3.1"
 ENGINE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("DEFORMER_DATA_DIR", str(ENGINE_DIR / ".data"))).resolve()
 CHECKPOINT_DIR = Path(os.environ.get("DEFORMER_CHECKPOINT_DIR", str(DATA_DIR / "checkpoints"))).resolve()

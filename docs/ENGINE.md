@@ -109,7 +109,7 @@ Default CORS origins: `http://localhost:1420`, `http://127.0.0.1:1420`, `http://
 ```json
 {
   "status": "ok",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "backend": "rust-cuda",
   "device": "cuda",
   "gpu": "NVIDIA GeForce RTX 3060",

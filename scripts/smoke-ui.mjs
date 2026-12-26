@@ -540,7 +540,7 @@ try {
 
   const health = {
     status: 'ok',
-    version: '0.3.0',
+    version: '0.3.1',
     backend: 'rust-cuda',
     device: 'cuda',
     gpu: 'NVIDIA GeForce RTX 3060',
