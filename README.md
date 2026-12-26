@@ -42,7 +42,7 @@ The interface is a **DeFormer DM-12**: a pale celadon, twelve-channel tabletop d
 - **Takes** - saved separations from the local engine: reopen in Mix or delete without re-running the model; the demo card is always there. The **Load** face's Recent takes tray surfaces the newest ones automatically once the engine is online.
 - **Engine** - compare the four checkpoints with the numbers from Meta's model card, pick the default, download missing checkpoints in-app with live progress (cancel/retry; SHA-256 verified from Hugging Face, CC-BY-NC 4.0), manage the engine connection and URL, and read the sources under the hood.
 - **Manual** — three moves, the first five minutes, transport/export details, keyboard shortcuts, the twelve-stem glossary and DeFormer facts.
-- **Working state** — a running separation takes over the Mix face with a recessed progress scope, the twelve stem slots filling as windows finish, and honest timing notes.
+- **Working state** - a running separation takes over the Mix face with a recessed progress scope, the twelve stem slots filling as windows finish, a measured seconds-per-window rate and an "about … left" estimate projected only from completed separation windows (not upload or startup time).
 
 ![DeFormer DM-12 — Mix face](docs/screenshots/studio.png)
 

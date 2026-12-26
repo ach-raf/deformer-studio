@@ -202,6 +202,11 @@ Job shape (fields become populated as the job progresses):
   "error": null,
   "windows_total": 4,
   "windows_done": 2,
+  "window_timeline": [
+    { "done": 0, "at": 1797770001.0 },
+    { "done": 1, "at": 1797770003.8 },
+    { "done": 2, "at": 1797770006.6 }
+  ],
   "download": {
     "kind": "cuda", "label": "cuDNN", "action": "downloading",
     "downloaded_bytes": 276824064, "total_bytes": 701497344, "progress": 39.4, "detail": "264 / 732 MiB"
@@ -212,6 +217,8 @@ Job shape (fields become populated as the job progresses):
 ```
 
 Statuses: `queued -> loading -> separating -> finalizing -> done`, or `error` / `cancelled`. Progress mapping: prepare/CUDA-download/model-load 1-6%, overlap-add windows 6-92%, stem writing 93-100%. `download` is non-null only while the Rust engine is downloading/installing the one-time CUDA runtime on a job; `action` is `downloading`, `installing` or `waiting`, and `progress` is the CUDA download percent (null when indeterminate).
+
+`window_timeline` is recorded while `status` is `separating` (the latest 64 marks; cleared to `null` on terminal jobs). The Rust CLI prints a batch line when that batch starts, so each new `done` mark arrives at the exact time the previous batch's windows finished. The app averages the latest 8 completed windows (whole batches) into a per-window time and projects `windows_total - windows_done` windows forward from the latest mark, ticking down with the clock; upload, ffmpeg decoding, model loading, kernel compilation and the one-time CUDA download happen before the first mark and never inflate the estimate. Before a window completes the UI says "measuring speed…" instead of guessing; if the current batch overruns the projection it says "still working…" / "almost done…" instead of counting below zero.
 
 ### `POST /api/jobs/{id}/cancel`
 
@@ -250,6 +257,10 @@ Returns the 32-bit float WAV written by the Rust engine for a finished job. Only
 - Subset decoding (`--stems drums,bass,vocals,keys`) took ~10.5 s vs ~12.2 s for the same 4-window clip with all 12 stems.
 - Peak total GPU usage observed was ~3.4 GB (desktop included; ≈2.4 GB above idle) at batch 1. Batch 2 and batch 4 were slower on the RTX 3060 (15.9 s vs 12.2 s for the same 4-window clip) and raised peak total GPU usage to 4.3 GB / 6.0 GB, so keep batch 1 on 8–12 GB cards.
 - The first separation on a machine downloads ~1.3 GB of NVIDIA libraries and compiles kernels once (~30 s observed after the cache was populated). Later jobs reuse both.
+
+## Time estimate
+
+The working state's "about … left" figure comes from measured separation progress, not from upload-to-now elapsed time: the engine timestamps each completed batch in `window_timeline`, the app averages the most recent 8 completed windows (or all of them on short jobs) into a per-window time, and projects the remaining windows forward from the latest timestamp. Upload, decoding, model loading, kernel compilation and the one-time CUDA download happen before the first timeline mark and never inflate the estimate. The detail line shows the measured `s/window` next to the window counter; before the first window completes the UI says "measuring speed…".
 
 ## Troubleshooting
 
