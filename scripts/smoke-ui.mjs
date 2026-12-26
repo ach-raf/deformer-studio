@@ -713,6 +713,13 @@ try {
       if (jobStatus !== 'cancelled') jobStatus = 'separating';
       const progress = Math.min(92, 34 + pollCount * 2);
       const windowsDone = Math.min(34, 12 + pollCount);
+      const responseNow = Date.now() / 1000;
+      const markCount = Math.min(8, windowsDone) + 1;
+      const firstMarkedDone = windowsDone - (markCount - 1);
+      const window_timeline = Array.from({ length: markCount }, (_, index) => {
+        const done = firstMarkedDone + index;
+        return { done, at: responseNow - (windowsDone - done) * 2.8 };
+      });
       return route.fulfill({
         status: 200,
         headers,
@@ -722,6 +729,7 @@ try {
           stage: jobStatus === 'cancelled' ? 'Cancelled' : 'Separating windows',
           progress: jobStatus === 'cancelled' ? progress : progress,
           windows_done: windowsDone,
+          window_timeline,
         }),
       });
     }
@@ -855,6 +863,9 @@ try {
     check((await mockPage.locator('.proc-lane.is-included').count()) === 12, 'All twelve slots are included by default');
     check((await mockPage.locator('[role="progressbar"][aria-label="Separation progress"]').count()) === 1, 'Progress bar is announced');
     check((await text(mockPage, '.proc-stage')).length > 4, 'Working state names the current stage', await text(mockPage, '.proc-stage'));
+    const etaReadout = await text(mockPage, '.proc-stats');
+    check(/about \d+:\d+ left/.test(etaReadout), 'Working state shows a measured time estimate', etaReadout);
+    check(/2\.8 s\/window/.test(await text(mockPage, '.proc-detail')), 'Working state shows the measured s/window rate', await text(mockPage, '.proc-detail'));
     check((await mockPage.locator('.proc-scope .scope-head').innerText()).toUpperCase().includes('SEPARATION'), 'Progress scope is labelled SEPARATION');
     check(await mockPage.locator('.activity-strip').isVisible(), 'Activity strip stays visible during a separation');
     check((await text(mockPage, '.activity-strip')).toLowerCase().includes('separating stems'), 'Activity strip names the running separation', await text(mockPage, '.activity-strip'));

@@ -133,6 +133,12 @@ export interface EngineDownloadInfo {
   detail?: string | null;
 }
 
+/** One measured separation checkpoint: `done` windows finished at server time `at` (epoch seconds). */
+export interface JobWindowMark {
+  done: number;
+  at: number;
+}
+
 export interface EngineJob {
   id: string;
   status: JobStatus;
@@ -152,6 +158,8 @@ export interface EngineJob {
   error?: string | null;
   windows_total?: number;
   windows_done?: number;
+  /** Timestamped completed-window marks recorded by the engine while separating (bounded to the latest ones). */
+  window_timeline?: JobWindowMark[] | null;
   download?: EngineDownloadInfo | null;
   device?: string;
   overlap?: number;

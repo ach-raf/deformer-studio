@@ -64,6 +64,9 @@ ALLOWED_EXTENSIONS = {
 DIRECT_AUDIO_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac"}
 TERMINAL_STATUSES = {"done", "error", "cancelled"}
 ACTIVE_STATUSES = {"queued", "loading", "separating", "finalizing"}
+# Progress marks kept on a running job: the UI averages the latest completed windows into
+# its time estimate, so older marks are dropped once this many are recorded.
+WINDOW_TIMELINE_LIMIT = 64
 
 logging.basicConfig(
     level=os.environ.get("DEFORMER_LOG_LEVEL", "INFO").upper(),
@@ -411,6 +414,8 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
     job_dir = _job_dir(job_id)
     cancel_event = _cancel_events[job_id]
     label = MODEL_LABELS.get(_jobs[job_id]["model"], _jobs[job_id]["model"])
+    window_marks: list[dict[str, Any]] = []
+    last_window_mark_done: Optional[int] = None
     try:
         update_job(
             job_id,
@@ -463,6 +468,15 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
             logger.info("Job %s: %s", job_id, stage)
 
         def on_windows(done: int, total: int) -> None:
+            nonlocal last_window_mark_done
+            done = max(0, min(int(done), int(total)))
+            if done != last_window_mark_done:
+                # The Rust CLI prints a batch line when that batch starts, so the arrival time of
+                # each new `done` value is the exact finish time of the windows before it.
+                last_window_mark_done = done
+                window_marks.append({"done": done, "at": _now()})
+                if len(window_marks) > WINDOW_TIMELINE_LIMIT:
+                    del window_marks[: len(window_marks) - WINDOW_TIMELINE_LIMIT]
             mapped = 6.0 + 86.0 * (done / max(1, total))
             update_job(
                 job_id,
@@ -472,6 +486,7 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
                 progress=round(mapped, 1),
                 windows_done=done,
                 windows_total=total,
+                window_timeline=list(window_marks),
                 download=None,
             )
 
@@ -501,19 +516,20 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
             stems=selected_stems,
             windows_total=result.windows_total,
             windows_done=result.windows_total,
+            window_timeline=None,
             download=None,
             error=None,
         )
         logger.info("Job %s finished: %s (%d stems, %.1fs).", job_id, _jobs[job_id]["filename"], len(selected_stems), result.duration)
     except SeparationCancelled:
         logger.info("Job %s was cancelled.", job_id)
-        update_job(job_id, status="cancelled", stage="Cancelled", finished_at=_now(), error=None)
+        update_job(job_id, status="cancelled", stage="Cancelled", finished_at=_now(), window_timeline=None, error=None)
     except EngineSetupError as error:
         logger.error("Job %s setup error: %s", job_id, error)
-        update_job(job_id, status="error", stage="Failed", finished_at=_now(), error=str(error))
+        update_job(job_id, status="error", stage="Failed", finished_at=_now(), window_timeline=None, error=str(error))
     except Exception as error:  # keep the engine alive and report the real error to the UI
         logger.exception("Job %s failed unexpectedly.", job_id)
-        update_job(job_id, status="error", stage="Failed", finished_at=_now(), error=f"Separation failed: {error}")
+        update_job(job_id, status="error", stage="Failed", finished_at=_now(), window_timeline=None, error=f"Separation failed: {error}")
     finally:
         _cleanup_inputs(job_dir)
         with _jobs_lock:
@@ -744,6 +760,7 @@ def create_app() -> FastAPI:
             "error": None,
             "windows_total": None,
             "windows_done": None,
+            "window_timeline": [],
             "download": None,
             "device": RUNNER.device,
             "bytes": total_written,

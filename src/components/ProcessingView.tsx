@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CircleAlert, LoaderCircle, X } from 'lucide-react';
 import { STEM_LIST, STEM_ORDER } from '../data/stems';
+import { estimateSeparation } from '../lib/eta';
 import { cx, formatTime } from '../lib/format';
 import type { ProcessingState } from '../types';
 
@@ -31,6 +32,18 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
   const terminal = phase === 'job' && !!job && (job.status === 'error' || job.status === 'cancelled');
   const active = !terminal;
   const elapsed = useElapsed(processing.startedAt, active);
+  const estimate = estimateSeparation(job, Date.now() / 1000);
+  const speedPerWindow = estimate && estimate.kind !== 'measuring' ? estimate.secondsPerWindow : null;
+  const etaLabel =
+    estimate?.kind === 'running'
+      ? `about ${formatTime(Math.max(1, Math.round(estimate.secondsLeft)))} left`
+      : estimate?.kind === 'overdue'
+        ? estimate.windowsLeft <= Math.max(1, job?.batch_size ?? 1)
+          ? 'almost done…'
+          : 'still working…'
+        : estimate?.kind === 'measuring'
+          ? 'measuring speed…'
+          : null;
   const backLabel = hasSession ? 'Back to the mix' : 'Back to load';
 
   let progress = 0;
@@ -58,7 +71,9 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
             ? 'Writing the stems'
             : 'DeFormer is listening';
     detail = job.windows_total
-      ? `Overlap-add separation · window ${job.windows_done ?? 0} of ${job.windows_total} · ${job.model_label}`
+      ? `Overlap-add separation · window ${job.windows_done ?? 0} of ${job.windows_total}${
+          speedPerWindow != null ? ` · ${speedPerWindow.toFixed(1)} s/window` : ''
+        } · ${job.model_label}`
       : `${job.model_label} · ${Math.max(1, job.overlap ?? 0.5)}-overlap windows · 44.1 kHz stereo`;
     if (download) {
       const pct = typeof download.progress === 'number' && Number.isFinite(download.progress) ? download.progress : 0;
@@ -95,11 +110,6 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
   const isCancelled = job?.status === 'cancelled';
   const included = new Set(job?.stems?.length ? job.stems : STEM_ORDER);
   const laneProgress = download ? 0 : progress;
-  const windowsLeft =
-    job && job.status === 'separating' && job.windows_done && job.windows_total && job.windows_done < job.windows_total
-      ? job.windows_total - job.windows_done
-      : 0;
-  const etaSeconds = windowsLeft > 0 && job?.windows_done ? Math.max(1, Math.round((elapsed / job.windows_done) * windowsLeft)) : null;
 
   return (
     <div className="service process-service">
@@ -173,9 +183,7 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
                   <span className="proc-stage">
                     <LoaderCircle size={13} className="spin" aria-hidden="true" /> {stage}
                   </span>
-                  <span>
-                    {etaSeconds != null ? `about ${formatTime(etaSeconds)} left` : `${Math.round(progress)}%`}
-                  </span>
+                  <span>{etaLabel ?? `${Math.round(progress)}%`}</span>
                 </div>
                 <p className="proc-detail">{detail}</p>
               </div>

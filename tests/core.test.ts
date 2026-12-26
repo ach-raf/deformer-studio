@@ -14,6 +14,7 @@ import { normalizeEngineUrl } from '../src/lib/storage';
 import { downloadPercent, downloadSummary, isDownloadActive } from '../src/lib/downloads';
 import { buildActivityItems } from '../src/lib/activity';
 import { isJobActive, jobStatusLabel, jobTimestamp, sortJobsByRecent } from '../src/lib/jobs';
+import { estimateSeparation } from '../src/lib/eta';
 import type { EngineJob, MixState, ModelDownloadState, SessionData, StemName } from '../src/types';
 
 function fakeBuffer(samplesPerChannel: number[][], sampleRate = 1000): AudioBuffer {
@@ -252,6 +253,112 @@ describe('saved takes helpers', () => {
     expect(jobStatusLabel(makeJob({ id: 'run', status: 'separating', stage: 'Separating', progress: 41.6 }))).toBe('Separating · 42%');
     expect(isJobActive(makeJob({ id: 'q', status: 'queued' }))).toBe(true);
     expect(isJobActive(makeJob({ id: 'done' }))).toBe(false);
+  });
+});
+
+describe('separation ETA estimator', () => {
+  const marks = (entries: Array<[number, number]>) => entries.map(([done, at]) => ({ done, at }));
+
+  it('only estimates while a job is separating', () => {
+    expect(estimateSeparation(null, 1000)).toBeNull();
+    expect(estimateSeparation(makeJob({ id: 'q', status: 'queued' }), 1000)).toBeNull();
+    expect(
+      estimateSeparation(
+        makeJob({ id: 'l', status: 'loading', windows_total: 10, windows_done: 0, window_timeline: marks([[0, 1000]]) }),
+        1000,
+      ),
+    ).toBeNull();
+    expect(
+      estimateSeparation(
+        makeJob({ id: 'f', status: 'finalizing', windows_total: 10, windows_done: 10, window_timeline: marks([[0, 1000]]) }),
+        1020,
+      ),
+    ).toBeNull();
+  });
+
+  it('waits for the first completed window instead of inventing an estimate', () => {
+    const job = makeJob({
+      id: 'j',
+      status: 'separating',
+      windows_total: 106,
+      windows_done: 0,
+      stage: 'Separating · window 0 of 106',
+      progress: 6,
+      window_timeline: marks([[0, 1000]]),
+    });
+    expect(estimateSeparation(job, 1002)).toEqual({ kind: 'measuring' });
+    expect(estimateSeparation(makeJob({ id: 'old', status: 'separating', windows_total: 106, windows_done: 1 }), 1002)).toEqual({
+      kind: 'measuring',
+    });
+  });
+
+  it('measures from the first separation mark and excludes upload and startup time', () => {
+    // 3 min 33 s song = 106 windows at 2.8 s each; the job was created/started long before separating.
+    const job = makeJob({
+      id: 'j',
+      status: 'separating',
+      windows_total: 106,
+      windows_done: 1,
+      created_at: 100,
+      started_at: 100,
+      window_timeline: marks([[0, 1000], [1, 1002.8]]),
+    });
+    const estimate = estimateSeparation(job, 1002.8);
+    expect(estimate?.kind).toBe('running');
+    if (estimate?.kind === 'running') {
+      expect(estimate.secondsPerWindow).toBeCloseTo(2.8, 6);
+      expect(estimate.secondsLeft).toBeCloseTo(294, 6);
+      expect(estimate.windowsLeft).toBe(105);
+    }
+    const ticking = estimateSeparation(job, 1004.8);
+    expect(ticking?.kind).toBe('running');
+    if (ticking?.kind === 'running') expect(ticking.secondsLeft).toBeCloseTo(292, 6);
+  });
+
+  it('uses the latest completed windows so a real slowdown is reflected', () => {
+    // 8 windows at 2 s each, then 8 windows at 4 s each.
+    const timeline = marks(Array.from({ length: 17 }, (_, done) => [done, done <= 8 ? done * 2 : 16 + (done - 8) * 4] as [number, number]));
+    const job = makeJob({ id: 'j', status: 'separating', windows_total: 40, windows_done: 16, window_timeline: timeline });
+    expect(estimateSeparation(job, 48)).toEqual({
+      kind: 'running',
+      secondsLeft: 96,
+      secondsPerWindow: 4,
+      windowsLeft: 24,
+    });
+  });
+
+  it('handles batches that complete several windows at once', () => {
+    const job = makeJob({
+      id: 'j',
+      status: 'separating',
+      batch_size: 4,
+      windows_total: 12,
+      windows_done: 8,
+      window_timeline: marks([[0, 10], [4, 21.2], [8, 32.4]]),
+    });
+    const estimate = estimateSeparation(job, 32.4);
+    expect(estimate?.kind).toBe('running');
+    if (estimate?.kind === 'running') {
+      expect(estimate.secondsPerWindow).toBeCloseTo(2.8, 6);
+      expect(estimate.windowsLeft).toBe(4);
+      expect(estimate.secondsLeft).toBeCloseTo(11.2, 6);
+    }
+  });
+
+  it('reports an overdue state instead of counting below zero when a window overruns', () => {
+    const job = makeJob({
+      id: 'j',
+      status: 'separating',
+      windows_total: 10,
+      windows_done: 1,
+      window_timeline: marks([[0, 1000], [1, 1002.8]]),
+    });
+    const estimate = estimateSeparation(job, 1100);
+    expect(estimate?.kind).toBe('overdue');
+    if (estimate?.kind === 'overdue') {
+      expect(estimate.secondsPerWindow).toBeCloseTo(2.8, 6);
+      expect(estimate.windowsLeft).toBe(9);
+    }
   });
 });
 
