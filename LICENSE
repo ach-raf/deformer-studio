@@ -21,6 +21,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Note: this licence covers the DeFormer Studio application code only. The
-vendored DeFormer package under engine/vendor/DeFormer and the DeFormer model
-weights are licensed separately under CC-BY-NC 4.0 by Meta Platforms, Inc. and
-affiliates.
+DeFormer model code and weights are licensed separately under CC-BY-NC 4.0 by
+Meta Platforms, Inc. and affiliates. The Rust + CUDA inference port
+(mryolkis/deformer) fetched into engine/bin is an adaptation under the same
+CC-BY-NC 4.0 licence and ships with its own LICENSE and NOTICE files; NVIDIA
+CUDA and cuDNN runtime libraries are downloaded at runtime under NVIDIA's terms.

@@ -18,10 +18,13 @@ One finished stereo song goes in. Twelve instrument families come out: **drums, 
 
 1. Run `DeFormer-Studio_<version>_x64-setup.exe` and launch **DeFormer Studio**.
 2. The built-in **Twelvefold Drive** demo works immediately, offline, with the full mixer, practice tools and export.
-3. For your own songs, press the **Engine** mode key and click **Start engine**. On first run the app downloads a private Python 3.12 environment, PyTorch (CUDA 12.8 when an NVIDIA GPU is detected, otherwise CPU), the engine stack and the default **DeFormer-S** checkpoint (several GB on NVIDIA, less on CPU; internet required, one time) into `%LOCALAPPDATA%\studio.deformer.desktop\engine`. No admin rights are needed.
-4. On the **Load** face, drop a WAV, FLAC, OGG, MP3, M4A or supported video file on the platter — or press **Choose a file** / **Separate 12 stems** — and the separation starts on the local engine.
+3. For your own songs, press the **Engine** mode key and click **Start engine**. On first run the app downloads a small Python 3.12 wrapper runtime (no PyTorch) and the default **DeFormer-S** checkpoint (~176 MB) into `%LOCALAPPDATA%\studio.deformer.desktop\engine`. Inference runs in the bundled **Rust + CUDA** engine binary (`engine/bin/deformer.exe`). Everything is visible in the **activity strip** at the bottom of the app — stage, current download, byte counts and progress bars. No admin rights are needed.
+4. The first separation downloads about 1.3 GB of NVIDIA CUDA runtime libraries once (into `%LOCALAPPDATA%\DeFormer\cuda-12.1.1-cudnn-9.1`) and prepares the Rust kernels; the activity strip shows that download live too. Later separations skip it.
+5. On the **Load** face, drop a WAV, FLAC, OGG, MP3, M4A or supported video file on the platter — or press **Choose a file** / **Separate 12 stems** — and the separation starts on the local engine.
 
-An NVIDIA GPU with 10 GB+ VRAM is strongly recommended for real separation; CPU inference works but is much slower. Windows 10/11 x64 is required (the installer bootstraps WebView2 if it is missing). Each release includes a `.sha256` checksum next to the installer.
+Updating from 0.2 keeps your checkpoints and saved takes, replaces the multi-GB PyTorch virtualenv with the small wrapper environment and deletes the old Python engine files. Before that first Start engine, the **Engine storage** card shows exactly what can be removed and how much space it frees, with a one-click **Remove old files** key.
+
+An **NVIDIA RTX 20-series or newer GPU** (compute capability 8.0+) with a current NVIDIA driver is required for real separation. DeFormer-S is comfortable on 8–12 GB cards (about 2.4 GB above idle at batch 1). The demo works without a GPU; CPU inference is no longer supported. Windows 10/11 x64 is required (the installer bootstraps WebView2 if it is missing). Each release includes a `.sha256` checksum next to the installer.
 
 ## What you get
 
@@ -29,7 +32,9 @@ The interface is a **DeFormer DM-12**: a pale celadon, twelve-channel tabletop d
 
 - **Load face** - the input bay: drop a song on the platter (or tap it), **Load demo** / **Choose a file**, a **Recent takes** tray listing the session on the platter and the newest saved takes with one-click **Open in Mix** (and **All takes** for the full list), a signal map showing one stereo mix fanning out into twelve labelled traces, the checkpoint module (four model keys + readout, with a **Download** key for missing checkpoints), the local engine module (status, input → windows → stems flow, overlap/batch keys, **Separate 12 stems**), and the "Twelve, not four." well with twelve keep toggles.
 - **Built-in 12-stem demo session** — “Twelvefold Drive”, a 20-second original piece synthesized in the browser. It uses the same buffers, waveforms, transport, mixer and export code as a real separation, so the whole app works with zero setup. Demo sessions are always tagged **Demo edition** on the scope.
-- **Real DeFormer engine** — a small FastAPI service on `127.0.0.1:8765` that runs the official DeFormer checkpoints (`S`, `M`, `paper`, `paper+adv`) on CUDA or CPU, with progress, cancellation, job history and persistence. The Engine key LED doubles as an engine lamp (mint online, amber busy, red offline).
+- **Real DeFormer engine** — a small FastAPI service on `127.0.0.1:8765` that drives the bundled Rust + CUDA DeFormer engine with the official checkpoints (`S`, `M`, `paper`, `paper+adv`), with progress, cancellation, job history and persistence. The Engine key LED doubles as an engine lamp (mint online, amber busy, red offline).
+- **Activity strip** — a persistent bottom shelf on the DM-12 device that appears whenever the engine is doing background work: first-run setup and legacy-file cleanup, checkpoint downloads, the one-time CUDA runtime download, and the running separation. Each row has a label, detail, progress bar/percent and the relevant actions (Engine / View / Cancel); it stays visible on every face.
+- **Engine storage** — the ENGINE panel shows disk usage (runtime, checkpoints, saved takes, CUDA cache) and lists any leftover Python/PyTorch files from 0.2 with their size, a one-click cleanup and the exact paths.
 - **Twelve-strip mixer (Mix face)** - a recessed scope showing all twelve stems' real waveform peaks at once as stacked colour lanes on one shared timeline (click to seek, drag across to set a loop, click a lane code to focus that stem, master VU) with an **All 12 / Focus** trace key to switch to the large single-stem waveform, transport keys, scene keys, twelve vertical channel strips (colour cap focuses the stem; fader, LED meter, dB readout, pan, Mute/Solo, quick single-stem WAV take) and a practice rail.
 - **Practice tools** — loop region (drag across the scope wave, the Loop key, or “2 bars”), tape speed 0.50×–1.25×, transpose ±7 semitones, click track with editable BPM, keyboard shortcuts.
 - **Listening scenes** — Full mix, Rhythm, Band, Cinematic, Voice + strings, plus a Custom chip when you solo by hand.
@@ -55,10 +60,11 @@ Press **Load demo** on the Load face. That is the entire setup. The Engine key L
 
 ## Real separation from source
 
-Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), and an NVIDIA GPU for comfortable speed. `ffmpeg` on PATH is optional: the engine falls back to the binary bundled with the `imageio-ffmpeg` package for MP3/M4A/video input.
+Requirements: Node.js 24+ (runs the engine-binary fetch), Python 3.12 with [uv](https://docs.astral.sh/uv/) (wrapper environment only — no PyTorch), and an **NVIDIA RTX 20-series or newer GPU** with a current driver. `ffmpeg` on PATH is optional: the engine falls back to the binary bundled with the `imageio-ffmpeg` package for AIFF/WMA/video input (WAV, FLAC, OGG, MP3, M4A and AAC are decoded directly by the Rust engine).
 
 ```powershell
-# Windows: creates engine/.venv, installs PyTorch + engine deps, downloads and verifies deformer_s.pt
+# Windows: fetches the pinned Rust engine binary into engine/bin, creates a small engine/.venv
+# (FastAPI + audio helpers, no PyTorch/GPU wheels), downloads and verifies deformer_s.pt
 pwsh -File scripts/setup-engine.ps1
 # Want the highest-quality (slower) checkpoint as well?
 pwsh -File scripts/setup-engine.ps1 -Model deformer_m.pt -SkipVenv
@@ -68,64 +74,60 @@ pnpm engine
 ```
 
 ```bash
-# Linux / macOS
-bash scripts/setup-engine.sh              # installs deformer_s.pt
+# Linux x86-64: fetches the Rust engine binary, creates the small wrapper env, installs deformer_s.pt
+bash scripts/setup-engine.sh
 pnpm engine
 ```
 
+The first separation downloads the NVIDIA CUDA 12.1 / cuDNN 9.1 runtime libraries (~1.3 GB) into `%LOCALAPPDATA%\DeFormer` on Windows (`~/.cache/DeFormer` on Linux) and compiles the Rust CUDA kernels once. `node scripts/fetch-engine.mjs` fetches and SHA-256-verifies the prebuilt engine from the pinned [mryolkis/deformer](https://github.com/mryolkis/deformer) release (`v0.1.1-rc.5`).
+
 Then press **Recheck connection** on the **Engine** face (or refresh the app). The status pill and the Engine key LED turn green. Pick a checkpoint and stems to keep on the **Load** face, drop a song on the platter, and watch the working state on the **Mix** face while DeFormer works through its 4-second windows.
 
-Use `-Cpu` on Windows (or pass `--cpu` / set `DEFORMER_CPU=1` on Unix) for a CPU-only PyTorch build. Install more checkpoints any time from the app - select a missing checkpoint on **Load** or press **Download** on its row on the **Engine** face (engine v0.2.0+) - or with `pwsh -File scripts/setup-engine.ps1 -Model deformer_m.pt -SkipVenv`. Checkpoint URLs and SHA-256 checksums live in [`engine/checkpoints.json`](engine/checkpoints.json).
+Install more checkpoints any time from the app - select a missing checkpoint on **Load** or press **Download** on its row on the **Engine** face (engine v0.2.0+) - or with `pwsh -File scripts/setup-engine.ps1 -Model deformer_m.pt -SkipVenv`. Checkpoint URLs and SHA-256 checksums live in [`engine/checkpoints.json`](engine/checkpoints.json).
 
 ### Engine configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `DEFORMER_PORT` | `8765` | Port the local engine binds on `127.0.0.1` |
-| `DEFORMER_DEVICE` | auto (`cuda` if available) | `cuda`, `cuda:0`, or `cpu` |
 | `DEFORMER_ALLOWED_ORIGINS` | local dev + Tauri origins | Comma-separated CORS allowlist; set this when hosting the web build on another domain |
 | `DEFORMER_CHECKPOINT_DIR` | `engine/.data/checkpoints` | Where `.pt` checkpoints live |
 | `DEFORMER_DATA_DIR` | `engine/.data` | Jobs, converted inputs, logs |
 | `DEFORMER_MAX_UPLOAD_MB` | `1024` | Maximum upload size |
-| `DEFORMER_SLOT_CHUNK` | auto by VRAM | Slots decoded per pass in low-memory mode (`2` on 12 GB cards; `full` forces the reference forward) |
-| `DEFORMER_ATTN_CHUNK` | `16` | Frequency/time rows per axial-attention chunk in the De-Mix bottleneck |
-| `DEFORMER_MLP_CHUNK` | `24` | Frequency slices per expand/MLP/contract chunk |
-| `DEFORMER_FUSION_CHUNK` | `64` | Frequency rows per decoder fusion chunk |
-| `DEFORMER_FAST_ATTENTION` | `1` | Fused QK-RMSNorm + FIS-RoPE attention in the projection dtype (faster, rounding-level difference from reference); `0` restores the reference attention exactly |
-| `DEFORMER_COMPILE_NORM` | `auto` | `torch.compile` (Inductor/Triton) of the fused norm+RoPE on CUDA with `triton` installed and ≥10 GB VRAM; `0` disables, falls back to eager on any failure |
-| `DEFORMER_PYTHON` | engine `.venv` Python | Python interpreter the desktop app launches |
+| `DEFORMER_BIN` | `engine/bin/deformer.exe` | Override the Rust DeFormer CLI binary path |
+| `DEFORMER_PYTHON` | engine `.venv` Python | Python interpreter the desktop app launches (wrapper API only) |
 | `DEFORMER_ENGINE_DIR` | app data folder (installed) / `engine` (checkout) | Engine folder override |
 | `DEFORMER_UV` | bundled `uv.exe` | Installer used by first-run setup |
 | `VITE_DEFORMER_ENGINE_URL` | `http://127.0.0.1:8765` | Default engine URL baked into a web build |
+
+`DEFORMER_DEVICE` is accepted for compatibility but the Rust engine is CUDA-only.
 
 ### Performance and memory
 
 DeFormer is small in parameters but heavy in compute: every 4-second window expands the latent into 12 slot streams (≈388k tokens) and runs them through 6 (DeFormer-S) or 12 (DeFormer-M) axial-attention blocks of width 512/768, then decodes the slots. That is tens of TFLOPs per window, so speed is bound by GPU compute, not by the 176 MB / 582 MB checkpoint size.
 
-Four optimizations are in the engine:
+DeFormer Studio 0.3 hands inference to the prebuilt **Rust + CUDA port** ([mryolkis/deformer](https://github.com/mryolkis/deformer), `v0.1.1-rc.5`, CC-BY-NC 4.0). It uses hand-written CUDA kernels (`mma.sync` BF16 tensor cores), cuBLASLt, cuFFT, cuDNN and NVRTC instead of PyTorch, reads the official `.pt` checkpoints directly, writes 32-bit float WAV stems and overlaps windows on the GPU. Its author reports outputs matching PyTorch bit-for-bit with the same cuFFT version and ~1.27 s per 4-second DeFormer-S window on an RTX 4070. DeFormer Studio only supervises the CLI process (arguments, stderr progress parsing, cancellation by process-tree stop, moving stems into the job folder).
 
-1. **Chunked low-memory forward** (`low_memory_forward`) — the reference forward keeps whole-batch activations and exceeds 12 GB on DeFormer-M (and hits 9.5 GB peak on DeFormer-S), so the independent frequency/time axes of the bottleneck attention/MLP and the decoder fusion layers are processed in chunks, and slots are decoded in groups of 2–4. It keeps the reference's physical tensor layout for the residual stream. With reference attention, chunking matches the reference to ~1e-7 relative on a miniature DeFormer (`scripts/verify_engine.py`).
-2. **Fused norm+RoPE attention** (`engine/fast_attention.py`, adapted from upstream DeFormer PR #5) — under bf16 autocast the reference `JointAttention` promotes queries and keys to fp32 for QK-RMSNorm and FIS-RoPE and then casts them back; the fused path applies both in bf16 (only reductions and rotary factors in fp32). It is the single biggest win for the long attention sequences: S 6.3 → 4.4 s, M 16–18 → 12.3 s per window, with rounding-level output differences.
-3. **Compiled norm+RoPE** — when `triton` is installed and the GPU has ≥10 GB VRAM, that fused norm+RoPE runs through `torch.compile`: S 4.4 → 3.6 s, M 12.3 → 10.3 s per window, at the cost of about 2 GB extra workspace and a few seconds of one-time compilation on the first window. It falls back to eager fused attention when Triton is absent or compilation fails. Compiling whole attention blocks was slower on this GPU (8.9 s/window for S), so only the norm+RoPE is compiled.
-4. **Subset decoding** — when you keep fewer than 12 stems, the decoder only runs those slots (the De-Mix bottleneck still evaluates all 12 because slots attend to each other). Decoding 4 stems instead of 12 saves ~19% on DeFormer-S (3.6 vs 4.5 s). Batch size 2+ gave under 3% speedup and doubles VRAM, so batch 1 is the default.
+Measured on the development machine's **RTX 3060 12 GB** (`deformer 0.1.1-rc.5`, 44.1 kHz, 12 stems, batch 1, warm run after the first one-time kernel compile):
 
-Measured on the development machine's RTX 3060 12 GB (torch 2.11.0+cu128, 4-second windows, batch 1, best of 3):
-
-| Checkpoint | Time per window | Peak allocated | Peak reserved | 2-minute song (59 windows, 50% overlap) |
+| Checkpoint | Network time per 4 s window | Job startup (load + write) | 9.3 s clip, 4 windows | 2-minute song (59 windows, 50% overlap) |
 |---|---|---|---|---|
-| DeFormer-S (default) | **~3.6 s** | 4.1 GB | 5.3 GB | **~3.6 min** |
-| DeFormer-M | **~10.3 s** | 6.1 GB | 7.4 GB | ~10.1 min |
+| DeFormer-S (default) | **~2.80 s** | ~1.0 s | **~12.2 s** wall | **~2.8 min** |
+| Old Python/PyTorch engine (0.2, same RTX 3060) | ~3.57 s | ~0 s (model kept warm in the server) | ~14.3 s forward | ~3.6 min |
 
-- Without compiled norm+RoPE (no Triton, or VRAM under 10 GB): DeFormer-S ~4.4 s, 2.2 GB / 3.0 GB; DeFormer-M ~12.3 s, 3.8 GB / 5.0 GB.
-- Progress from the first working build: DeFormer-S 6.3 s → 3.6 s (1.75×), DeFormer-M 16–18 s → 10.3 s (~1.6×). The default checkpoint is DeFormer-S, so a 2-minute song went from ~16 minutes to ~3.6 minutes (~4.5×); choosing **Fast (25% overlap)** instead of Balanced drops 59 windows to 40, giving ~2.4 minutes with DeFormer-S.
-- Overlap is the other big lever: 50% overlap runs up to two windows per 4 seconds of audio; 25% overlap uses ~⅓ fewer windows (“Fast”, slightly harder joins), 75% costs 50% more (“Fine”).
-- The unmodified reference path hit 9.5 GB allocated / 13.4 GB reserved for S and thrashed shared memory for 8+ minutes on M without completing a window. Chunk sizes are tunable with the `DEFORMER_*_CHUNK` variables above. FP16 instead of BF16 gave no speedup, and bf16-resident bottleneck buffers saved only ~1.5% (not used).
+- The upstream 1.27 s/window figure is for an RTX 4070, which is substantially faster than an RTX 3060; on this machine the Rust engine is about **1.3× faster per window** than the 0.2 PyTorch engine (2.80 vs 3.57 s). A 2-minute song drops from ~3.6 min to ~2.8 min; choosing **Fast (25% overlap)** drops 59 windows to 40, giving ~1.9 min.
+- `--stems` subset decoding (keeping fewer than 12 stems) skips the other readouts in the shared decoder; keeping 4 stems instead of 12 took ~10.5 s vs ~12.2 s for the same 4-window clip. The De-Mix bottleneck still evaluates all twelve slots.
+- Each job starts a fresh Rust CLI process, so a one-window (4 s) clip takes ~3.8 s wall including ~1 s startup vs ~3.6 s for the already-loaded PyTorch engine. Longer songs amortize that startup.
+- The very first Rust engine run on a machine also compiles its kernels once (~30 s observed after the CUDA cache was populated). That happens inside the first job after the one-time CUDA runtime download.
+- On the 12 GB RTX 3060, batch 1 kept total `nvidia-smi` GPU usage around 3.4 GB (desktop included; ≈2.4 GB above idle) — far below the old PyTorch path's 4.95 GB reserved. Batch 2 and batch 4 were **slower** on this card (15.9 s vs 12.2 s for the same 4-window clip) and raised peak GPU usage to 4.3 GB / 6.0 GB, so batch 1 stays the default for 8–12 GB cards.
+- **Overlap** is still a big lever: 50% overlap runs up to two windows per 4 seconds of audio; 25% uses ~⅓ fewer windows (“Fast”, slightly harder joins); 75% costs 50% more (“Fine”).
+- The Rust engine downloads its pinned NVIDIA CUDA 12.1.1 / cuDNN 9.1 DLLs from NVIDIA's redistribution archives into its own cache on first use and verifies them against pinned SHA-256 hashes. The localhost wrapper environment no longer installs PyTorch, torchaudio or Triton (saving several GB and minutes of first-run time).
 
 ```powershell
-# Verify chunked, fused-attention and subset-decode paths vs the reference (miniature model on CPU, a few seconds)
-engine\.venv\Scripts\python.exe scripts\verify_engine.py
-# Benchmark on your GPU (set DEFORMER_FAST_ATTENTION=0 / DEFORMER_COMPILE_NORM=0 to measure ablations)
-engine\.venv\Scripts\python.exe scripts\benchmark_engine.py --model deformer_s --chunk 2 --attn-chunk 16 --mlp-chunk 24 --fusion-chunk 64
+# Fetch / verify the pinned Rust engine binary (already bundled in the Windows installer)
+node scripts/fetch-engine.mjs
+# Run a separation directly with the Rust CLI
+engine\bin\deformer.exe song.wav --ckpt engine\.data\checkpoints\deformer_s.pt --batch-size 1 -o shots\rust-out --overwrite
 ```
 
 ## Desktop app (Tauri v2)
@@ -137,14 +139,15 @@ pnpm desktop:dev                 # Tauri dev window, auto-starts engine/.venv if
 pnpm desktop:build               # Windows installer (.exe) in src-tauri/target/release/bundle/nsis
 ```
 
-`desktop:build` fetches the pinned `uv.exe` automatically (see `scripts/fetch-uv.mjs`) and builds the NSIS installer. The Rust side (`src-tauri/src/engine.rs`) handles:
+`desktop:build` fetches the pinned `uv.exe` and the pinned Rust engine binary automatically (see `scripts/fetch-uv.mjs` and `scripts/fetch-engine.mjs`) and builds the NSIS installer. The Rust side (`src-tauri/src/engine.rs`) handles:
 
-- **Engine lifecycle** — `start_engine` resolves the engine folder (explicit `DEFORMER_ENGINE_DIR`, project checkout in development, or the per-user app data folder for installed builds), copies the bundled engine sources into place on first run/update, starts `uvicorn server:app` on `127.0.0.1` without a console window, logs to `engine.log`, and does not spawn a duplicate if one is already listening.
-- **First-run engine setup** — when the installed app has no `.venv`, clicking **Start engine** launches the bundled `scripts/bootstrap-engine.ps1` with the bundled `uv.exe`. It installs a private Python 3.12, PyTorch (CUDA 12.8 if `nvidia-smi` is present, otherwise CPU), the engine dependencies and `deformer_s.pt`, writes progress to `setup-status.json`, and the UI polls `engine_setup_status`. Automatic startup never starts this multi-GB download on its own.
+- **Engine lifecycle** — `start_engine` resolves the engine folder (explicit `DEFORMER_ENGINE_DIR`, project checkout in development, or the per-user app data folder for installed builds), copies the bundled engine sources and `bin/deformer.exe` into place on first run/update, removes obsolete Python-engine files (`vendor`, `fast_attention.py`), starts `uvicorn server:app` on `127.0.0.1` without a console window, logs to `engine.log`, and does not spawn a duplicate if one is already listening.
+- **First-run engine setup and migration** — when the installed app has no ready `.venv` (or carries an old 0.1/0.2 PyTorch environment without the `rust-0.3.0` runtime marker), clicking **Start engine** launches the bundled `scripts/bootstrap-engine.ps1` with the bundled `uv.exe`. It removes the old Python/PyTorch environment and lists the freed size, creates a small private Python 3.12 wrapper environment (FastAPI, SoundFile, imageio-ffmpeg — no PyTorch), installs + verifies `deformer_s.pt` with live download progress, and writes progress to `setup-status.json`; the UI polls `engine_setup_status` and mirrors every step in the bottom activity strip. Automatic startup never starts downloads on its own; an existing 0.2 install instead gets an **Engine update ready** notice in the strip and a storage card.
+- **Legacy cleanup** — `engine_storage_status` reports disk usage (engine runtime, checkpoints, saved takes, CUDA cache) and lists leftover Python/PyTorch items from 0.2; `cleanup_legacy_engine` removes only those old files (refuses while an engine is running/listening; never touches checkpoints or takes) and reports the freed bytes. The ENGINE panel exposes both.
 - **Shutdown** — stops the engine (and any in-progress setup) this app instance launched when the window closes.
 - **Native export** — `save_export_file` writes a base64-decoded WAV/ZIP to the path chosen in the native save dialog.
 
-The installer bundles `uv.exe`, the engine source, the vendored DeFormer package and the bootstrap script; it does not bundle Python, PyTorch or checkpoint weights. On Linux/macOS, use the source setup (`scripts/setup-engine.sh`) and `pnpm desktop:dev`; release builds are currently produced for Windows.
+The installer bundles `uv.exe`, the engine sources, the prebuilt Rust engine binary (`engine/bin/deformer.exe` with its `LICENSE`/`NOTICE`) and the bootstrap script; it does not bundle Python, PyTorch, CUDA runtime libraries or checkpoint weights. On Linux x86-64, use the source setup (`scripts/setup-engine.sh`, which fetches the Linux Rust binary) and `pnpm desktop:dev`; release builds are currently produced for Windows.
 
 ## Web deployment
 
@@ -177,32 +180,38 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs typecheck, unit
 ```
 React + Vite (src/)
   faces: Load · Mix · Takes · Engine · Manual (DM-12 device shell + service panels)
+  ActivityStrip · EngineStorageCard (persistent background feedback + cleanup)
   AudioEngine (Web Audio, 12 buses, transport, native-loop sync, click)
   demoSession (OfflineAudioContext synth) · waveform peaks · WAV/ZIP export
   EngineClient (upload progress via XHR, polling, stem download)
         │ Tauri invoke (optional)             │ fetch http://127.0.0.1:8765
-  src-tauri (Rust)                           engine/ (FastAPI)
+  src-tauri (Rust)                           engine/ (FastAPI wrapper, slim)
     window shell · engine lifecycle            jobs, CORS allowlist, ffmpeg decode
-    first-run setup + native save              DeFormer runner on CUDA/CPU
-                                                    │
-                                               vendored DeFormer + checkpoints
+    first-run setup/migration · cleanup        runner.py supervises the Rust CLI
+    native save · storage status                     │ spawn engine/bin/deformer.exe
+                                                Rust + CUDA engine (mryolkis/deformer)
+                                                     │
+                                                checkpoints/*.pt + CUDA cache
 ```
 
 ### Engine API
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/health` | Device, GPU, torch/CUDA, ffmpeg, available checkpoints, paths |
+| `GET` | `/api/health` | Engine version/backend, GPU/VRAM, Rust runtime label, CUDA cache status, ffmpeg, available checkpoints, paths |
 | `GET` | `/api/jobs` | Newest jobs first (up to 60) |
 | `POST` | `/api/jobs` | Multipart: `file`, `model`, `overlap`, `batch_size`, `stems` (JSON array) → `202 {job_id}` |
-| `GET` | `/api/jobs/{id}` | Status, stage, progress, window counts, error, duration, stems |
-| `POST` | `/api/jobs/{id}/cancel` | Requests cancellation between overlap-add batches or stem writes |
+| `GET` | `/api/jobs/{id}` | Status, stage, progress, window counts, `download` (one-time CUDA runtime progress), error, duration, stems |
+| `POST` | `/api/jobs/{id}/cancel` | Stops the Rust engine process tree and cleans temporary files |
 | `DELETE` | `/api/jobs/{id}` | Removes job metadata and its stem files |
-| `GET` | `/api/jobs/{id}/stems/{stem}.wav` | 24-bit WAV stem (only when finished) |
+| `GET` | `/api/jobs/{id}/stems/{stem}.wav` | 32-bit float WAV stem (only when finished) |
+| `GET` | `/api/models/downloads` | Checkpoint download states (0.2.0+) |
+| `POST` | `/api/models/{id}/download` | Start/observe a checkpoint download (0.2.0+) |
+| `POST` | `/api/models/{id}/download/cancel` | Cancel a checkpoint download (0.2.0+) |
 
-Only one job runs at a time so GPU memory stays predictable. Jobs persist as `engine/.data/jobs/<id>/job.json`; interrupted jobs are marked as error on the next engine start. Uploaded inputs are decoded with ffmpeg (or the bundled `imageio-ffmpeg` binary) when needed and deleted after completion. See [`docs/ENGINE.md`](docs/ENGINE.md) for the full engine guide.
+Only one job runs at a time so GPU memory stays predictable. Jobs persist as `engine/.data/jobs/<id>/job.json`; interrupted jobs are marked as error on the next engine start. Uploaded inputs are decoded with ffmpeg (or the bundled `imageio-ffmpeg` binary) only for formats the Rust engine does not read directly, and are deleted after completion. See [`docs/ENGINE.md`](docs/ENGINE.md) for the full engine guide.
 
-The engine's runner (`engine/runner.py`) mirrors `deformer.inference.Separator.separate_tensor` — same window starts, floored Hann overlap-add, resampling, mono-to-stereo handling — and adds per-batch progress and cancellation checks. It uses the chunked low-memory forward, fused/compiled attention norm+RoPE and subset decoding described above.
+The runner (`engine/runner.py`) spawns `engine/bin/deformer.exe <input> --ckpt <checkpoint.pt> -o <job>/.rust-out --overlap … --batch-size … [--stems …] --overwrite`, parses its stderr lines for batch windows and first-run CUDA download/install progress, maps cancellation to a process-tree kill, and moves the twelve written stems into `stems/<stem>.wav`.
 
 ## DeFormer facts used in the app
 
@@ -219,8 +228,8 @@ From the official repository, model card and paper (arXiv:2612.27220):
 - Model input/output: 44.1 kHz stereo, 4-second windows; any song length via overlap-add.
 - Weights: `huggingface.co/facebook/DeFormer`, CC-BY-NC 4.0. SHA-256 checksums are verified by the setup scripts and the desktop bootstrap.
 - Paper: *DeFormer: Latent-Based Music Source Separation Beyond Four Stems*, Or Tal & Yossi Adi, ICLR 2027 (arXiv:2612.27220, submitted 16 Dec 2026).
-- **How new is the architecture?** Very new: the paper and code appeared four days before this app's build, so there are no third-party ports, distilled variants or speed-optimized forks to borrow from yet. It is also not built from nothing — its band-split sparse convolutional encoder/decoder comes from SCNet (ICASSP 2024), and its attention uses RoPE-style positional encoding (the RoFormer line); DeFormer's own contributions are the **De-Mix bottleneck** (expanding one mixture latent into 12 slot streams that interact through axial time/frequency attention) and the **Fusion decoder** (a shared decoder with per-slot readouts and a per-slot final up-sampler). The first community inference optimizations were upstream PR #4 (low-memory) and PR #5 (fused attention), both opened on 20 Dec 2026; `engine/fast_attention.py` is adapted from PR #5.
-- Why the first build was slow: the reference path keeps fp32 residual tensors and whole-batch activations, which exceed 12 GB and thrash shared memory on a consumer card; and under autocast the attention still promotes Q/K to fp32 for norm and rotary embedding on every long-sequence call. The optimizations above fix both. Further gains would need lower-precision quantized matmuls (not done: quality risk) or a smaller/retrained model, since the remaining time is real tensor-core work in attention and MLP.
+- **How new is the architecture?** Very new: the paper and code appeared four days before this app's first build. It is not built from nothing — its band-split sparse convolutional encoder/decoder comes from SCNet (ICASSP 2024), and its attention uses RoPE-style positional encoding (the RoFormer line); DeFormer's own contributions are the **De-Mix bottleneck** (expanding one mixture latent into 12 slot streams that interact through axial time/frequency attention) and the **Fusion decoder** (a shared decoder with per-slot readouts and a per-slot final up-sampler). Community inference work followed within days: upstream PR #4 (low-memory) and #5 (fused attention), plus independent ports — **mryolkis/deformer** (Rust + CUDA, used by this app since 0.3), openmirlab/deformer-infer (PyTorch packaging), Apple MLX ports and an INT8 GPTQ experiment for DeFormer-M. No newer official checkpoint or finetune exists yet.
+- Why the Rust port is faster than the first PyTorch engine: it runs the whole network in BF16 tensor-core kernels with cuBLASLt/cuFFT/cuDNN and keeps weights compressed to BF16/FP32 as needed, without PyTorch dispatch, autocast promotion or chunked Python-side high-memory activations. Further big gains would need lower-precision quantized matmuls (not done for S; quality risk) or a smaller/retrained model, since the remaining time is real tensor-core work in attention and MLP.
 
 ## Research: what the category does
 
@@ -237,14 +246,16 @@ We looked at Moises, LALAL.AI, UVR6, StemDeck, StemCut and AudioShake/StemRoller
 ```
 src/                 React + TypeScript app
   components/        TopBar, Landing, SignalMap, EngineBay, Studio, ChannelStrip, ScopeWave, TransportBar,
-                     ProcessingView, ExportDialog, ModelsView, LibraryView, GuideView, EngineModal, ...
-  lib/               audioEngine, demoSession, wav, engineClient, storage, tauri, format, waveform
+                     ProcessingView, ActivityStrip, EngineStorageCard, ExportDialog, ModelsView, LibraryView,
+                     GuideView, EngineModal, ...
+  lib/               audioEngine, demoSession, wav, engineClient, activity, storage, tauri, format, waveform
   data/stems.ts      Stem metadata, colors, presets, model catalog
   styles.css         Design tokens + all component styles (responsive)
-engine/              FastAPI engine, runner, vendored DeFormer, checkpoints manifest, local data (gitignored)
-src-tauri/           Rust/Tauri v2 shell, capabilities, icons, engine lifecycle + first-run setup
-scripts/             setup-engine.ps1/.sh, bootstrap-engine.ps1, fetch-uv.mjs, start-engine.ps1/.mjs, smoke tests, benchmarks
-tests/               Vitest unit tests (WAV encoding, mixdown, stem packs, helpers)
+engine/              FastAPI wrapper, Rust-CLI runner, checkpoints manifest, local data (gitignored);
+  bin/               fetched Rust engine binary + LICENSE/NOTICE (gitignored; fetched by scripts/fetch-engine.mjs)
+src-tauri/           Rust/Tauri v2 shell, capabilities, icons, engine lifecycle, setup/migration, cleanup
+scripts/             setup-engine.ps1/.sh, bootstrap-engine.ps1, fetch-uv.mjs, fetch-engine.mjs, start-engine.*, smoke tests
+tests/               Vitest unit tests (WAV encoding, mixdown, stem packs, helpers, activity model)
 docs/                DESIGN.md, ENGINE.md, screenshots/
 .github/workflows/   ci.yml, release.yml
 ```
@@ -253,12 +264,11 @@ docs/                DESIGN.md, ENGINE.md, screenshots/
 
 ```bash
 pnpm typecheck        # tsc -b
-pnpm test             # Vitest: WAV encoder, mixdown rules, stem pack ZIP, helpers
+pnpm test             # Vitest: WAV encoder, mixdown rules, stem pack ZIP, helpers, activity model
 pnpm check            # typecheck + tests + production web build
+node scripts/fetch-engine.mjs   # fetch + SHA-256 verify the pinned Rust engine into engine/bin
 pnpm smoke            # Playwright-driven UI smoke test (needs Chrome/Edge and `pnpm dev`)
 pnpm smoke:engine     # end-to-end real DeFormer job via the local engine (engine must be running; uses DeFormer-S)
-engine/.venv/Scripts/python.exe scripts/verify_engine.py      # chunked / fused-attention / subset decode vs reference
-engine/.venv/Scripts/python.exe scripts/benchmark_engine.py   # per-window time + VRAM on your GPU
 cd src-tauri && cargo check
 ```
 
@@ -270,17 +280,22 @@ cd src-tauri && cargo check
 - BPM is manual for real songs (96 BPM demo preset; 100 BPM default for real jobs). Tempo/key/chord detection, MIDI export, recording and karaoke are not included.
 - 32-bit float export keeps samples above 0 dBFS; 16/24-bit exports clip at full scale unless “Normalize mixdown” is enabled.
 - Long songs are held decoded in memory for instant mixing; very long tracks use lots of RAM.
-- DeFormer is still compute-heavy on consumer GPUs: on an RTX 3060 12 GB, DeFormer-S takes ~3.6 s and DeFormer-M ~10.3 s per 4-second window — roughly 2 minutes (S) or 6.5 minutes (M) of GPU time per minute of audio at 50% overlap, i.e. ~3.6 min for a 2-minute song with the default S, or ~2.4 min with 25% overlap. An H100-class GPU is what Meta benchmarked on. For long songs, keep DeFormer-S and consider 25% overlap.
-- The first-run engine installer always downloads DeFormer-S. DeFormer-M and the paper checkpoints can be added later as `.pt` files in the checkpoint folder shown in the app.
+- DeFormer is still compute-heavy on consumer GPUs: on an RTX 3060 12 GB the Rust CUDA engine takes ~2.8 s per 4-second window for DeFormer-S (plus ~1 s job startup) and DeFormer-M is roughly 3× slower — about ~2.8 min for a 2-minute song with the default S at 50% overlap, or ~1.9 min at 25% overlap. An RTX 4070-class GPU (where upstream measures ~1.27 s/window) or newer is needed for sub-2-second windows. For long songs, keep DeFormer-S and consider 25% overlap.
+- **NVIDIA RTX 20-series or newer (compute capability 8.0+) with a current driver is required.** The Rust backend has no CPU path; the demo, mixer and export still work without a GPU.
+- A job spawns the Rust CLI per separation, so single-window (4 s) files pay ~1 s startup and are roughly as fast as the old warm PyTorch engine; longer songs benefit from the faster per-window rate.
+- The first separation on a machine downloads ~1.3 GB of NVIDIA CUDA runtime libraries and compiles kernels once (~30 s observed); later jobs skip both.
+- The first-run engine installer always downloads DeFormer-S. DeFormer-M and the paper checkpoints can be added later from the Engine panel or as `.pt` files in the checkpoint folder shown in the app.
 - Quantized (INT8/FP8) inference and pitch-preserving time-stretch are not implemented; FP8 also needs newer tensor cores than an RTX 3060.
 - No cloud inference, accounts, URL importing, or batch queue. One local job at a time.
-- Prebuilt installers are currently Windows-only; other platforms run from source.
+- Prebuilt installers are currently Windows-only; Linux x86-64 can run from source (the Rust release ships a Linux CUDA binary); macOS is unsupported.
 
 ## Licence
 
 - **This application code:** MIT (see `LICENSE`).
-- **DeFormer code and model weights:** CC-BY-NC 4.0, © Meta Platforms, Inc. and affiliates. The vendored copy under `engine/vendor/DeFormer` keeps its original licence. Not for commercial use without permission from the licensors. `engine/fast_attention.py` is adapted from DeFormer PR #5 and remains under CC-BY-NC 4.0 as well.
-- **Triton for Windows (`triton-windows`)** is installed by setup as an optional dependency for compiled attention (MIT).
-- **Third-party dependencies:** see `THIRD_PARTY_NOTICES.md`. Model weights are not distributed here.
+- **DeFormer code and model weights:** CC-BY-NC 4.0, © Meta Platforms, Inc. and affiliates. Not for commercial use without permission from the licensors.
+- **DeFormer for Rust** (`mryolkis/deformer`, the prebuilt `engine/bin/deformer` binary bundled in the installer, fetched from the pinned release): CC-BY-NC 4.0; its `LICENSE` and `NOTICE` ship beside the binary in `engine/bin`. It is an independent Rust + CUDA adaptation of Meta's DeFormer inference code, not endorsed by Meta.
+- **NVIDIA CUDA runtime / cuDNN redistributables:** downloaded by the Rust engine on first separation directly from NVIDIA's redistribution archives under NVIDIA's terms; not bundled.
+- **uv (`uv.exe` bundled in the Windows installer)** creates the small wrapper Python environment (MIT / Apache-2.0). Python 3.12 is a uv-managed runtime (PSF License).
+- **Third-party dependencies:** see `THIRD_PARTY_NOTICES.md`. Model weights and CUDA libraries are not distributed here.
 
 Only process audio you have the right to use.

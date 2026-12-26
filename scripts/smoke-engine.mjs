@@ -47,7 +47,7 @@ const health = await api('/api/health').catch((error) => {
   console.error(`[engine-smoke] Engine is not reachable at ${engineUrl}: ${error.message}`);
   process.exit(1);
 });
-console.log(`  device=${health.device} gpu=${health.gpu ?? 'none'} torch=${health.torch} ffmpeg=${health.ffmpeg}`);
+console.log(`  device=${health.device} gpu=${health.gpu ?? 'none'} runtime=${health.runtime} cuda_ready=${health.setup?.cuda_ready} ffmpeg=${health.ffmpeg}`);
 const model = health.models.find((item) => item.id === 'deformer_s' && item.available) || health.models.find((item) => item.available);
 if (!model) {
   console.error('[engine-smoke] No checkpoint installed on the engine. Run scripts/setup-engine.ps1 -Model deformer_s.pt first.');

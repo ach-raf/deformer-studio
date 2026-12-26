@@ -131,7 +131,7 @@ with tabs. Mockups and the direction record live in `design-mockups/` (gitignore
 
 **Engine API**
 
-- `GET /api/health` → `{status, version, device, gpu, torch, cuda, ffmpeg, stems, models[], setup}`
+- `GET /api/health` → `{status, version, backend, device, gpu, vram_gb, runtime, cuda, ffmpeg, stems, models[], setup{cuda_ready, cuda_cache_dir, engine_binary, ...}}`
 - `GET /api/models/downloads` → checkpoint download states; `POST /api/models/{id}/download` (streams from Hugging
   Face, verifies SHA-256, atomic rename); `POST /api/models/{id}/download/cancel`
 - `GET /api/jobs` → recent jobs; `POST /api/jobs` (multipart `file`, `model`, `overlap`, `batch_size`, `stems`)
