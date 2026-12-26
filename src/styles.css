@@ -689,6 +689,7 @@ a:focus-visible,
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
   position: relative;
 }
@@ -1124,6 +1125,35 @@ button.recent-card:disabled {
   gap: 12px;
   min-height: 0;
   min-width: 0;
+  /* The activity strip shrinks the face on desktop; let this column scroll instead of overflowing. */
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: oklch(0.6 0.03 172 / 0.6) transparent;
+}
+
+.load-side::-webkit-scrollbar {
+  width: 7px;
+}
+
+.load-side::-webkit-scrollbar-thumb {
+  background: oklch(0.6 0.03 172 / 0.55);
+  border-radius: 4px;
+}
+
+/* While the activity strip is visible, compress the Load side slightly so it still fits on desktop. */
+.device.has-activity .load-side {
+  gap: 8px;
+}
+
+.device.has-activity .load-scope {
+  height: 204px;
+  padding-top: 10px;
+  gap: 4px;
+}
+
+.device.has-activity .load-info {
+  gap: 6px;
+  padding: 10px 14px 9px;
 }
 
 .scope-well {
@@ -1249,7 +1279,7 @@ button.recent-card:disabled {
 }
 
 .load-info {
-  flex: 1;
+  flex: 1 0 auto;
   min-height: 0;
   min-width: 0;
   display: flex;
@@ -3688,6 +3718,50 @@ button.recent-card:disabled {
   color: var(--ink);
 }
 
+.setup-cuda {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--strip);
+  box-shadow: inset 0 0 0 1px oklch(0.24 0.018 205 / 0.14);
+  min-width: 0;
+}
+
+.setup-cuda.is-pending {
+  background: oklch(0.94 0.045 80 / 0.55);
+  box-shadow: inset 0 0 0 1px oklch(0.55 0.12 60 / 0.28);
+}
+
+.setup-cuda .mini-label {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.setup-cuda strong {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.setup-cuda code {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+
+.setup-cuda p {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
 .setup-hint {
   display: flex;
   gap: 7px;
@@ -5377,7 +5451,7 @@ button.recent-card:disabled {
 .toast-stack {
   position: fixed;
   left: 50%;
-  bottom: 22px;
+  bottom: calc(22px + var(--activity-offset, 0px));
   transform: translateX(-50%);
   z-index: 95;
   display: flex;
@@ -5571,6 +5645,361 @@ button.recent-card:disabled {
 }
 
 /* ── responsive ───────────────────────────────────────────────────────── */
+
+/* ── activity strip: persistent bottom shelf for background work ──────── */
+
+.activity-strip {
+  flex: 0 0 auto;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 11px;
+  background: var(--screen);
+  color: var(--chalk);
+  box-shadow: var(--shadow-screen);
+  display: flex;
+  align-items: stretch;
+  gap: 9px;
+  min-width: 0;
+}
+
+.activity-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 9px 0 1px;
+  border-right: 1px solid oklch(1 0 0 / 0.12);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.activity-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 112px;
+  overflow-y: auto;
+}
+
+.activity-row {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 1px 0;
+  min-width: 0;
+}
+
+.activity-row + .activity-row {
+  border-top: 1px solid oklch(1 0 0 / 0.1);
+  padding-top: 4px;
+}
+
+.activity-icon {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: oklch(0.28 0.04 205);
+  color: var(--amber);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.08);
+}
+
+.activity-icon .spin {
+  animation-duration: 1.5s;
+}
+
+.activity-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.activity-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.activity-copy b {
+  font-family: var(--font-label);
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--chalk);
+  line-height: 1.05;
+}
+
+.activity-detail {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1.35;
+  color: oklch(0.82 0.035 172);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.activity-progress {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.activity-bar {
+  flex: 1;
+  height: 4px;
+  max-width: 560px;
+  border-radius: 3px;
+  background: oklch(0.3 0.035 205);
+  overflow: hidden;
+  box-shadow: inset 0 1px 1px oklch(0 0 0 / 0.45);
+}
+
+.activity-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--signal), var(--amber));
+  transition: width 0.25s ease;
+}
+
+.activity-bar.is-indeterminate span {
+  width: 34%;
+  animation: activity-slide 1.3s ease-in-out infinite;
+}
+
+@keyframes activity-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.activity-pct {
+  flex: 0 0 auto;
+  min-width: 32px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.activity-btn {
+  font-family: var(--font-label);
+  font-weight: 700;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: oklch(0.93 0.035 172);
+  background: oklch(0.27 0.03 205);
+  border-radius: 6px;
+  padding: 4px 7px 3px;
+  line-height: 1;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.12), 0 1px 2px oklch(0 0 0 / 0.35);
+}
+
+.activity-btn:hover {
+  background: oklch(0.34 0.035 205);
+}
+
+.activity-btn.is-cancel {
+  color: oklch(0.88 0.12 27);
+}
+
+/* ── engine storage card ──────────────────────────────────────────────── */
+
+.storage-well {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.storage-total {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.storage-total strong {
+  display: block;
+  font-family: var(--font-label);
+  font-weight: 800;
+  font-size: 28px;
+  line-height: 1.05;
+  margin-top: 2px;
+}
+
+.storage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.storage-grid > div {
+  background: var(--strip);
+  border-radius: 8px;
+  padding: 7px 8px;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.65), 0 0 0 1px oklch(0.24 0.018 205 / 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.storage-grid span {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.storage-grid strong {
+  font-size: 12px;
+}
+
+.storage-legacy {
+  background: oklch(0.94 0.045 80 / 0.55);
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: inset 0 0 0 1px oklch(0.55 0.12 60 / 0.28);
+  min-width: 0;
+}
+
+.storage-legacy-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.storage-legacy-head svg {
+  flex: 0 0 auto;
+  color: oklch(0.5 0.14 55);
+  margin-top: 1px;
+}
+
+.storage-legacy-head strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.storage-legacy-head p {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+
+.storage-legacy ul {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.storage-legacy li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 8px;
+  font-size: 11px;
+}
+
+.storage-legacy li span {
+  font-weight: 600;
+}
+
+.storage-legacy li b {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: right;
+}
+
+.storage-legacy li code {
+  grid-column: 1 / -1;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.storage-ok {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 11px;
+  line-height: 1.45;
+  color: oklch(0.3 0.06 155);
+}
+
+.storage-ok svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.storage-message {
+  font-size: 11.5px;
+  line-height: 1.45;
+  background: oklch(0.88 0.04 155 / 0.7);
+  border-radius: 7px;
+  padding: 7px 9px;
+  color: oklch(0.3 0.05 155);
+  overflow-wrap: anywhere;
+}
+
+.storage-paths {
+  overflow-wrap: anywhere;
+}
+
+.storage-paths code {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .activity-row {
+    grid-template-columns: 18px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .activity-actions {
+    grid-column: 2;
+    flex-wrap: wrap;
+  }
+
+  .activity-head {
+    flex-direction: column;
+    padding: 0 7px 0 0;
+  }
+}
 
 @media (max-width: 1240px) {
   .brand-sub {

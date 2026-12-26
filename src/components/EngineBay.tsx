@@ -116,7 +116,7 @@ export function CheckpointModule({
       {lowVram && health ? (
         <p className="module-warn">
           <span>
-            <b>Best quality, slower:</b> {gpuSummary(health)} runs DeFormer-M in chunked low-memory mode — roughly 10 s per 4-second window vs about 3.6 s for DeFormer-S on an RTX 3060 12 GB.
+            <b>Best quality, slower:</b> {gpuSummary(health)} runs DeFormer-M at roughly 3× the time per 4-second window of DeFormer-S (about 2.8 s per window for S in the Rust CUDA engine on an RTX 3060 12 GB).
           </span>
         </p>
       ) : null}
@@ -260,7 +260,11 @@ export function EngineModule({
                 className="okey"
                 aria-pressed={settings.batchSize === value}
                 onClick={() => onChange({ batchSize: value })}
-                title={`${value} window${value > 1 ? 's' : ''} per forward pass. Keep at 1 on 8–12 GB cards.`}
+                title={
+                  value === 1
+                    ? '1 window per forward pass — fastest and lowest VRAM in the Rust engine on 8–12 GB cards'
+                    : `${value} windows per forward pass. Uses more VRAM and was slower than batch 1 on an RTX 3060 12 GB.`
+                }
               >
                 {value}
               </button>

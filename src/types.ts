@@ -96,10 +96,13 @@ export interface ModelDownloadState {
 export interface EngineHealth {
   status: 'ok';
   version: string;
+  backend?: string;
   device: 'cuda' | 'cpu';
   gpu: string | null;
   vram_gb?: number | null;
-  torch: string;
+  /** Rust engine version label, e.g. "deformer 0.1.1-rc.5". */
+  runtime: string;
+  /** CUDA runtime version label the Rust engine uses, e.g. "12.1 / cuDNN 9.1". */
   cuda: string | null;
   ffmpeg: boolean;
   stems: StemName[];
@@ -107,11 +110,28 @@ export interface EngineHealth {
   setup: {
     checkpoints_dir: string;
     data_dir: string;
+    install?: string;
+    start?: string;
+    engine_binary?: string | null;
+    engine_version?: string | null;
+    cuda_ready?: boolean;
+    cuda_cache_dir?: string;
   };
   models: EngineModelInfo[];
 }
 
 export type JobStatus = 'queued' | 'loading' | 'separating' | 'finalizing' | 'done' | 'error' | 'cancelled';
+
+/** One-time NVIDIA CUDA runtime download reported by the Rust engine during a job. */
+export interface EngineDownloadInfo {
+  kind: string;
+  label: string;
+  action: 'downloading' | 'installing' | 'waiting';
+  downloaded_bytes?: number | null;
+  total_bytes?: number | null;
+  progress?: number | null;
+  detail?: string | null;
+}
 
 export interface EngineJob {
   id: string;
@@ -132,6 +152,7 @@ export interface EngineJob {
   error?: string | null;
   windows_total?: number;
   windows_done?: number;
+  download?: EngineDownloadInfo | null;
   device?: string;
   overlap?: number;
   batch_size?: number;

@@ -79,3 +79,45 @@ export async function stopEngineNative(): Promise<NativeEngineResult> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<NativeEngineResult>('stop_engine');
 }
+
+export interface NativeEngineStorageItem {
+  id: string;
+  label: string;
+  path: string;
+  bytes: number;
+}
+
+export interface NativeEngineStorageStatus {
+  engineDir: string;
+  dataDir: string;
+  totalBytes: number;
+  legacyPresent: boolean;
+  legacyBytes: number;
+  legacyItems: NativeEngineStorageItem[];
+  runtimeBytes: number;
+  checkpointsBytes: number;
+  takesBytes: number;
+  cudaCacheBytes: number;
+  cudaCacheDir: string;
+  runtimeBackend: string | null;
+}
+
+export interface NativeCleanupResult {
+  freedBytes: number;
+  removed: string[];
+  message: string;
+}
+
+export async function engineStorageStatus(): Promise<NativeEngineStorageStatus | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<NativeEngineStorageStatus>('engine_storage_status');
+}
+
+export async function cleanupLegacyEngine(): Promise<NativeCleanupResult> {
+  if (!isTauriRuntime()) {
+    return { freedBytes: 0, removed: [], message: 'Removing old engine files is only available in the desktop app.' };
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<NativeCleanupResult>('cleanup_legacy_engine');
+}

@@ -12,6 +12,7 @@ import {
 } from '../src/lib/format';
 import { normalizeEngineUrl } from '../src/lib/storage';
 import { downloadPercent, downloadSummary, isDownloadActive } from '../src/lib/downloads';
+import { buildActivityItems } from '../src/lib/activity';
 import { isJobActive, jobStatusLabel, jobTimestamp, sortJobsByRecent } from '../src/lib/jobs';
 import type { EngineJob, MixState, ModelDownloadState, SessionData, StemName } from '../src/types';
 
@@ -292,5 +293,104 @@ describe('checkpoint download helpers', () => {
     expect(downloadSummary(makeDownload({ status: 'error', error: 'Checksum mismatch' }))).toBe('Download failed: Checksum mismatch');
     expect(downloadSummary(makeDownload({ status: 'cancelled' }))).toBe('Download cancelled');
     expect(downloadSummary(undefined, 582 * 1024 * 1024)).toBe('582 MB');
+  });
+});
+
+describe('activity strip model', () => {
+  const base = {
+    processing: null,
+    setupStatus: null,
+    engineStarting: false,
+    engineMessage: null,
+    engineState: 'online' as const,
+    modelDownloads: {},
+  };
+
+  it('is empty when nothing is running', () => {
+    expect(buildActivityItems(base)).toEqual([]);
+  });
+
+  it('describes first-run setup and legacy cleanup progress', () => {
+    const items = buildActivityItems({
+      ...base,
+      engineState: 'offline',
+      setupStatus: {
+        state: 'installing',
+        stage: 'cleanup',
+        message: 'Removing old Python/PyTorch engine files (4120 MB)...',
+        progress: 4,
+      },
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].label).toBe('Cleaning old engine files');
+    expect(items[0].detail).toContain('4120 MB');
+    expect(items[0].percent).toBe(4);
+    expect(items[0].actions[0]).toEqual({ kind: 'open-engine', label: 'Engine' });
+  });
+
+  it('shows active checkpoint downloads with a cancel action', () => {
+    const items = buildActivityItems({
+      ...base,
+      modelDownloads: {
+        deformer_m: makeDownload({
+          id: 'deformer_m',
+          label: 'DeFormer-M',
+          status: 'downloading',
+          progress: 42.6,
+          downloaded_bytes: 247_463_936,
+          total_bytes: 582_000_000,
+        }),
+        deformer_s: makeDownload({ status: 'installed', progress: 100 }),
+      },
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].label).toBe('Downloading DeFormer-M');
+    expect(items[0].percent).toBe(43);
+    expect(items[0].actions.map((action) => action.kind)).toEqual(['open-engine', 'cancel-download']);
+  });
+
+  it('surfaces the one-time CUDA runtime download with its own percent', () => {
+    const job = makeJob({ id: 'j1', status: 'loading', stage: 'Downloading CUDA runtime · cuDNN 44 / 732 MiB', progress: 2.8 });
+    job.download = {
+      kind: 'cuda',
+      label: 'cuDNN',
+      action: 'downloading',
+      progress: 36.2,
+      detail: '264 / 732 MiB',
+    };
+    const items = buildActivityItems({
+      ...base,
+      processing: { phase: 'job', sourceName: 'song.wav', startedAt: 0, uploadProgress: 1, job },
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].label).toBe('Downloading CUDA runtime · cuDNN');
+    expect(items[0].detail).toContain('264 / 732 MiB');
+    expect(items[0].detail).toContain('one-time');
+    expect(items[0].percent).toBe(36);
+    expect(items[0].actions.map((action) => action.kind)).toEqual(['open-mix']);
+  });
+
+  it('shows a running separation with view and cancel actions', () => {
+    const job = makeJob({ id: 'j2', status: 'separating', stage: 'Separating · window 5 of 20', progress: 27.5, windows_total: 20, windows_done: 5 });
+    const items = buildActivityItems({
+      ...base,
+      processing: { phase: 'job', sourceName: 'song.wav', startedAt: 0, uploadProgress: 1, job },
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].label).toBe('Separating stems');
+    expect(items[0].percent).toBe(28);
+    expect(items[0].actions.map((action) => action.kind)).toEqual(['open-mix', 'cancel-job']);
+  });
+
+  it('nudges an existing install to update to the Rust engine when offline', () => {
+    const items = buildActivityItems({
+      ...base,
+      engineState: 'offline',
+      engineMessage: 'Engine update needed: click Start engine to switch to the fast Rust CUDA engine.',
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('notice');
+    expect(items[0].label).toBe('Engine update ready');
+    expect(items[0].actions[0]).toEqual({ kind: 'open-engine', label: 'Update in Engine' });
   });
 });

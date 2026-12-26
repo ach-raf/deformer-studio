@@ -540,16 +540,24 @@ try {
 
   const health = {
     status: 'ok',
-    version: '0.2.0',
+    version: '0.3.0',
+    backend: 'rust-cuda',
     device: 'cuda',
     gpu: 'NVIDIA GeForce RTX 3060',
     vram_gb: 12,
-    torch: '2.5.1+cu128',
-    cuda: '12.8',
+    runtime: 'deformer 0.1.1-rc.5',
+    cuda: '12.1 / cuDNN 9.1',
     ffmpeg: true,
     stems: ['drums', 'bass', 'vocals', 'piano', 'ac_guitar', 'e_guitar', 'wind', 'pitched_perc', 'keys', 'sitar', 'sfx', 'strings'],
     allowed_origins: ['*'],
-    setup: { checkpoints_dir: 'C:\\Users\\USER\\AppData\\Local\\deformer\\checkpoints', data_dir: 'C:\\Users\\USER\\AppData\\Local\\deformer\\data' },
+    setup: {
+      checkpoints_dir: 'C:\\Users\\USER\\AppData\\Local\\deformer\\checkpoints',
+      data_dir: 'C:\\Users\\USER\\AppData\\Local\\deformer\\data',
+      engine_binary: 'C:\\Users\\USER\\AppData\\Local\\deformer\\engine\\bin\\deformer.exe',
+      engine_version: '0.1.1-rc.5',
+      cuda_ready: false,
+      cuda_cache_dir: 'C:\\Users\\USER\\AppData\\Local\\DeFormer\\cuda-12.1.1-cudnn-9.1',
+    },
     models: [
       { id: 'deformer_m', file: 'deformer_m.pt', label: 'DeFormer-M', available: false },
       { id: 'deformer_s', file: 'deformer_s.pt', label: 'DeFormer-S', available: true },
@@ -770,7 +778,10 @@ try {
     .catch(() => false);
   check(downloading, 'Download key starts the checkpoint download with a progress bar');
   check((await text(mockPage, '.separate-key')).includes('DOWNLOADING'), 'Main action key shows download progress', await text(mockPage, '.separate-key'));
-  await mockPage.waitForTimeout(150);
+  await mockPage.waitForTimeout(250);
+  check(await mockPage.locator('.activity-strip').isVisible(), 'Activity strip appears while a checkpoint downloads');
+  check((await text(mockPage, '.activity-strip')).toLowerCase().includes('downloading deformer-m'), 'Activity strip names the checkpoint being downloaded', await text(mockPage, '.activity-strip'));
+  check((await mockPage.locator('.activity-strip .activity-bar[role="progressbar"]').count()) >= 1, 'Activity strip shows a download progress bar');
   await mockPage.screenshot({ path: shotPath('10b-load-downloading-1440.png') });
   const installed = await mockPage
     .waitForFunction(
@@ -845,6 +856,8 @@ try {
     check((await mockPage.locator('[role="progressbar"][aria-label="Separation progress"]').count()) === 1, 'Progress bar is announced');
     check((await text(mockPage, '.proc-stage')).length > 4, 'Working state names the current stage', await text(mockPage, '.proc-stage'));
     check((await mockPage.locator('.proc-scope .scope-head').innerText()).toUpperCase().includes('SEPARATION'), 'Progress scope is labelled SEPARATION');
+    check(await mockPage.locator('.activity-strip').isVisible(), 'Activity strip stays visible during a separation');
+    check((await text(mockPage, '.activity-strip')).toLowerCase().includes('separating stems'), 'Activity strip names the running separation', await text(mockPage, '.activity-strip'));
     await mockPage.screenshot({ path: shotPath('11-processing-1440.png') });
     await mockPage.waitForTimeout(1200);
     await mockPage.screenshot({ path: shotPath('11b-processing-1440.png') });
@@ -865,6 +878,7 @@ try {
       await mockPage.locator('.mode-key[data-mode="load"]').click();
       await mockPage.waitForSelector('.load-grid');
       check(await mockPage.locator('.recent-card.is-current').isVisible(), 'LOAD still keeps the open take in the recent tray');
+      check((await mockPage.locator('.activity-strip').count()) === 0, 'Activity strip hides when no background work remains');
     }
   }
 

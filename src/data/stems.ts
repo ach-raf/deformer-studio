@@ -262,7 +262,7 @@ export const MODEL_CATALOG: ModelMeta[] = [
     speed: 'Default',
     note: 'Default · fastest · fits 8–12 GB GPUs and laptops',
     blurb:
-      'The default pick: a third of the size of DeFormer-M and still ahead of both paper checkpoints overall. About 3× faster per window than DeFormer-M, and the right choice for 8–12 GB GPUs, laptops, CPU runs and long songs.',
+      'The default pick: a third of the size of DeFormer-M and still ahead of both paper checkpoints overall. About 3× faster per window than DeFormer-M, and the right choice for 8–12 GB GPUs, laptops and long songs.',
     recommended: true,
   },
   {

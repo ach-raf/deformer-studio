@@ -22,7 +22,7 @@ function shortGpu(name: string | null): string {
 }
 
 export function gpuSummary(health: Pick<EngineHealth, 'device' | 'gpu' | 'vram_gb'>): string {
-  if (health.device !== 'cuda') return 'CPU';
+  if (health.device !== 'cuda') return 'No NVIDIA GPU';
   const vram = health.vram_gb ? ` · ${Number.isInteger(health.vram_gb) ? health.vram_gb : health.vram_gb.toFixed(1)} GB` : '';
   return `${shortGpu(health.gpu)}${vram}`;
 }
@@ -43,7 +43,7 @@ export function EngineStatusPill({ state, health, compact = false, className }: 
   } else if (state === 'online' && health) {
     tone = 'ok';
     icon = health.device === 'cuda' ? <Zap size={14} /> : <Cpu size={14} />;
-    label = health.device === 'cuda' ? `Engine online · ${shortGpu(health.gpu)}` : 'Engine online · CPU';
+    label = health.device === 'cuda' ? `Engine online · ${shortGpu(health.gpu)}` : 'Engine online · no NVIDIA GPU';
   }
 
   return (

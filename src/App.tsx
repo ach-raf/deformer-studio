@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { AUDIO_ACCEPT, MODEL_BY_ID, STEM_ORDER } from './data/stems';
+import { ActivityStrip } from './components/ActivityStrip';
 import { BrandMark } from './components/BrandMark';
 import { EngineModal } from './components/EngineModal';
 import { GuideView } from './components/GuideView';
@@ -12,11 +13,12 @@ import { Studio } from './components/Studio';
 import { Toasts } from './components/Toasts';
 import { TopBar } from './components/TopBar';
 import type { CurrentSessionSummary } from './components/RecentTakes';
+import { buildActivityItems, type ActivityAction, type ActivityItem } from './lib/activity';
 import { buildDemoSession } from './lib/demoSession';
 import { isDownloadActive } from './lib/downloads';
 import { EngineClient, EngineError } from './lib/engineClient';
 import { loadSettings, normalizeEngineUrl, saveSettings, type AppSettings } from './lib/storage';
-import { engineSetupStatus, isTauriRuntime, startEngineNative } from './lib/tauri';
+import { engineSetupStatus, isTauriRuntime, startEngineNative, type NativeEngineSetupStatus } from './lib/tauri';
 import type {
   EngineHealth,
   EngineJob,
@@ -73,6 +75,7 @@ export default function App() {
   const [engineState, setEngineState] = useState<'checking' | 'online' | 'offline'>('checking');
   const [engineStarting, setEngineStarting] = useState(false);
   const [engineMessage, setEngineMessage] = useState<string | null>(null);
+  const [setupStatus, setSetupStatus] = useState<NativeEngineSetupStatus | null>(null);
   const [engineModalOpen, setEngineModalOpen] = useState(false);
   const [session, setSession] = useState<SessionData | null>(null);
   const [mix, setMix] = useState<MixState>(() => createDefaultMix());
@@ -168,6 +171,7 @@ export default function App() {
     engineStartingRef.current = true;
     setEngineStarting(true);
     setEngineMessage('Starting the local engine…');
+    setSetupStatus(null);
     try {
       let result = await startEngineNative(allowSetup);
       if (result.needsSetup) {
@@ -179,12 +183,13 @@ export default function App() {
       if (result.preparing) {
         console.info('[deformer-studio] First-run engine setup started.', result);
         setEngineMessage(result.message);
-        pushToast('info', 'Setting up the local engine', 'First run downloads Python, PyTorch and DeFormer-S. This can take several minutes; you can keep using the demo meanwhile.');
+        pushToast('info', 'Setting up the local engine', 'First run downloads a small engine runtime and DeFormer-S (~176 MB). Progress stays visible in the activity strip at the bottom; the demo works meanwhile.');
         let ready = false;
         for (let attempt = 0; attempt < 3600; attempt += 1) {
           const status = await engineSetupStatus();
           if (status.state === 'error') {
             console.error('[deformer-studio] Engine setup failed.', status);
+            setSetupStatus(null);
             setEngineState('offline');
             setEngineMessage(`Engine setup failed: ${status.message}${status.logPath ? ` (log: ${status.logPath})` : ''}`);
             pushToast('error', 'Engine setup failed', status.message);
@@ -192,16 +197,22 @@ export default function App() {
           }
           if (status.state === 'ready') {
             ready = true;
+            setSetupStatus(null);
             break;
           }
-          if (status.state === 'installing' && status.message) setEngineMessage(status.message);
+          if (status.state === 'installing') {
+            setSetupStatus(status);
+            if (status.message) setEngineMessage(status.message);
+          }
           await sleep(1000);
         }
         if (!ready) {
+          setSetupStatus(null);
           setEngineState('offline');
           setEngineMessage('Engine setup is taking longer than expected. Leave the app open and check again in a few minutes.');
           return;
         }
+        setSetupStatus(null);
         setEngineMessage('Engine installed — starting it…');
         result = await startEngineNative(true);
       }
@@ -217,8 +228,8 @@ export default function App() {
         await sleep(750);
         const healthResult = await checkHealth({ silent: true });
         if (healthResult) {
-          setEngineMessage(`Engine ready${healthResult.gpu ? ` on ${healthResult.gpu}` : ' on CPU'}.`);
-          pushToast('success', 'Local engine is ready', healthResult.gpu ?? 'Running on CPU');
+          setEngineMessage(`Engine ready${healthResult.gpu ? ` on ${healthResult.gpu}` : ''}.`);
+          pushToast('success', 'Local engine is ready', healthResult.gpu ?? 'No NVIDIA GPU detected');
           return;
         }
       }
@@ -231,6 +242,7 @@ export default function App() {
     } finally {
       engineStartingRef.current = false;
       setEngineStarting(false);
+      setSetupStatus(null);
     }
   }, [checkHealth, pushToast]);
 
@@ -350,7 +362,7 @@ export default function App() {
     const result = await checkHealth();
     if (result) {
       setEngineMessage('Engine answered — you are connected.');
-      pushToast('success', 'Engine connected', result.gpu ? `${result.gpu} · ${result.device.toUpperCase()}` : 'Running on CPU');
+      pushToast('success', 'Engine connected', result.gpu ? `${result.gpu} · ${result.device.toUpperCase()}` : 'No NVIDIA GPU detected');
     } else {
       setEngineMessage('Still no answer. Make sure the engine is running, then try again.');
     }
@@ -444,6 +456,56 @@ export default function App() {
       pushToast('error', 'Could not cancel the job', error instanceof Error ? error.message : 'The engine did not answer.');
     }
   }, [pushToast]);
+
+  const handleActivityAction = useCallback(
+    (_item: ActivityItem, action: ActivityAction) => {
+      console.info('[deformer-studio] Activity strip action.', { action: action.kind, modelId: action.modelId });
+      if (action.kind === 'open-engine') setView('engine');
+      else if (action.kind === 'open-mix') navigate('mix');
+      else if (action.kind === 'cancel-job') void cancelProcessing();
+      else if (action.kind === 'cancel-download' && action.modelId) void cancelModelDownload(action.modelId);
+    },
+    [cancelModelDownload, cancelProcessing, navigate],
+  );
+
+  const activityItems = useMemo(
+    () => buildActivityItems({ processing, setupStatus, engineStarting, engineMessage, engineState, modelDownloads }),
+    [processing, setupStatus, engineStarting, engineMessage, engineState, modelDownloads],
+  );
+
+  // Keep bottom-centre toasts clear of the persistent activity strip.
+  const shellRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const strip = shell.querySelector<HTMLElement>('.activity-strip');
+    const update = () => {
+      if (!strip) {
+        shell.style.setProperty('--activity-offset', '0px');
+        return;
+      }
+      const rect = strip.getBoundingClientRect();
+      if (rect.height <= 0 || rect.top > window.innerHeight) {
+        shell.style.setProperty('--activity-offset', '0px');
+        return;
+      }
+      const extra = Math.max(0, Math.round(window.innerHeight - rect.top + 8 - 22));
+      shell.style.setProperty('--activity-offset', `${extra}px`);
+    };
+    update();
+    let observer: ResizeObserver | null = null;
+    if (strip && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(update);
+      observer.observe(strip);
+    }
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update);
+    };
+  }, [activityItems.length]);
 
   const importFile = useCallback(
     async (file: File) => {
@@ -631,10 +693,10 @@ export default function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div ref={shellRef} className={`app-shell${activityItems.length > 0 ? ' has-activity' : ''}`}>
       <a className="skip-link" href="#main-content">Skip to content</a>
       <div className="desk">
-        <div className="device">
+        <div className={`device${activityItems.length > 0 ? ' has-activity' : ''}`}>
           <TopBar
             mode={view}
             onNavigate={navigate}
@@ -761,6 +823,8 @@ export default function App() {
               </section>
             ) : null}
           </main>
+
+          <ActivityStrip items={activityItems} onAction={handleActivityAction} />
         </div>
       </div>
 

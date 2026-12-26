@@ -37,6 +37,7 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
   let stage = 'Uploading to the local engine';
   let headline = 'Uploading to the local engine';
   let detail = 'Your file is travelling over localhost — nothing leaves this machine.';
+  const download = job?.download ?? null;
 
   if (phase === 'upload') {
     progress = processing.uploadProgress * 100;
@@ -59,6 +60,22 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
     detail = job.windows_total
       ? `Overlap-add separation · window ${job.windows_done ?? 0} of ${job.windows_total} · ${job.model_label}`
       : `${job.model_label} · ${Math.max(1, job.overlap ?? 0.5)}-overlap windows · 44.1 kHz stereo`;
+    if (download) {
+      const pct = typeof download.progress === 'number' && Number.isFinite(download.progress) ? download.progress : 0;
+      progress = download.action === 'downloading' ? pct : 0;
+      headline =
+        download.action === 'installing'
+          ? 'Installing the NVIDIA CUDA runtime'
+          : download.action === 'waiting'
+            ? 'Waiting for the CUDA runtime install'
+            : 'Downloading the NVIDIA CUDA runtime';
+      stage = download.action === 'installing'
+        ? `Extracting ${download.label} libraries`
+        : download.action === 'waiting'
+          ? 'Another DeFormer process is setting up CUDA'
+          : `Downloading ${download.label} · ${download.detail ?? `${Math.round(pct)}%`}`;
+      detail = 'One-time first-separation setup (~1.3 GB) from NVIDIA. It stays on this machine and every later separation skips this step.';
+    }
     if (job.status === 'done') {
       progress = 100;
       headline = 'All twelve parts, separated';
@@ -77,6 +94,7 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
   const isError = job?.status === 'error';
   const isCancelled = job?.status === 'cancelled';
   const included = new Set(job?.stems?.length ? job.stems : STEM_ORDER);
+  const laneProgress = download ? 0 : progress;
   const windowsLeft =
     job && job.status === 'separating' && job.windows_done && job.windows_total && job.windows_done < job.windows_total
       ? job.windows_total - job.windows_done
@@ -133,7 +151,7 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
                 <div className="scope-head">
                   <span>
                     <i className="blink" aria-hidden="true" />
-                    <b>{phase === 'upload' ? 'UPLOAD' : phase === 'loading' ? 'LOADING STEMS' : 'SEPARATION'}</b> — {processing.sourceName}
+                    <b>{phase === 'upload' ? 'UPLOAD' : phase === 'loading' ? 'LOADING STEMS' : download ? 'CUDA RUNTIME' : 'SEPARATION'}</b> — {processing.sourceName}
                   </span>
                   <span>{job?.model_label ?? 'LOCAL ENGINE'}</span>
                 </div>
@@ -170,9 +188,10 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
                 and overlap-adds the windows back into full-length stems.
               </p>
               <p>
-                <b>Worth knowing:</b> DeFormer is compute-heavy. On an RTX 3060 12 GB, DeFormer-S takes about 3.6 s and DeFormer-M about 10.3 s per
-                4-second window; 50% overlap means up to two windows per 4 s of audio. The first job of a session also loads the checkpoint and
-                compiles the attention kernels. DeFormer-S is the quick default; pick 25% overlap for another ~1.5× speedup.
+                <b>Worth knowing:</b> DeFormer is compute-heavy. On an RTX 3060 12 GB the Rust CUDA engine takes about 2.8 s per 4-second
+                window for DeFormer-S (DeFormer-M is roughly 3× slower); 50% overlap means up to two windows per 4 s of audio. The first
+                separation also downloads the CUDA runtime if it is not cached and compiles kernels once. DeFormer-S is the quick default; pick
+                25% overlap for another ~1.5× speedup.
               </p>
             </section>
           </div>
@@ -186,7 +205,7 @@ export function ProcessingView({ processing, hasSession, onCancel, onDismiss, on
               {STEM_LIST.map((stem, index) => {
                 const activeStem = included.has(stem.name);
                 const threshold = (index + 1) / 12;
-                const started = progress / 100 >= threshold * 0.92;
+                const started = laneProgress / 100 >= threshold * 0.92;
                 return (
                   <div
                     key={stem.name}

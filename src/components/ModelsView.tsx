@@ -7,6 +7,7 @@ import type { AppSettings } from '../lib/storage';
 import type { EngineHealth, EngineModelId, ModelDownloadState } from '../types';
 import { CodeBlock } from './CopyButton';
 import { EngineSetup } from './EngineSetup';
+import { EngineStorageCard } from './EngineStorageCard';
 import type { EngineState } from './EngineStatusPill';
 import { ModelDownloadControl } from './ModelDownloadControl';
 
@@ -180,10 +181,9 @@ export function ModelsView({
           <div className="svc-pick">
             <Sparkles size={15} aria-hidden="true" />
             <p>
-              <strong>Our pick:</strong> DeFormer-S is the default — on an RTX 3060 12 GB it runs at about 3.6 s per 4-second window versus 10.3 s for
-              DeFormer-M, and still scores 7.36 dB. Choose DeFormer-M when you want the best separation (7.88 dB) and can give it roughly three times the
-              wait; it fits 12 GB cards thanks to the engine&apos;s chunked low-memory inference. The paper checkpoints are here for reproducing the paper&apos;s
-              comparisons.
+              <strong>Our pick:</strong> DeFormer-S is the default — on an RTX 3060 12 GB it runs at about 2.8 s per 4-second window (plus about a
+              second of startup per job) with the Rust CUDA engine, and still scores 7.36 dB. Choose DeFormer-M when you want the best separation (7.88 dB)
+              and can give it roughly three times the wait. The paper checkpoints are here for reproducing the paper&apos;s comparisons.
             </p>
           </div>
         </section>
@@ -204,6 +204,8 @@ export function ModelsView({
               downloadsSupported={downloadsSupported}
             />
           </section>
+
+          <EngineStorageCard health={health} engineState={engineState} engineStarting={engineStarting} />
 
           <section className="svc-well" aria-labelledby="engine-url-title">
             <h2 id="engine-url-title">
@@ -247,7 +249,7 @@ export function ModelsView({
           <h3>4-second windows</h3>
           <p>
             DeFormer cuts the song into 4-second windows with 0.5 overlap and overlap-adds the outputs. A 2-minute song is about 30 windows —
-            DeFormer-S is the sane starting point; drop overlap to 25% on the Load face for another ~1.5× speedup.
+            DeFormer-S in the Rust CUDA engine is the sane starting point; drop overlap to 25% on the Load face for another ~1.5× speedup.
           </p>
         </article>
         <article className="svc-step">
@@ -282,7 +284,8 @@ export function ModelsView({
             <p>
               Inference expects 44.1 kHz stereo audio in 4-second windows. Longer songs are cut with overlap, each window is separated in one pass for
               all twelve stems, and a floored Hann window overlap-adds them back without fades at the song edges. Mono input is duplicated to stereo;
-              other sample rates are resampled and returned at the original rate.
+              other sample rates are resampled and returned at the original rate. DeFormer Studio 0.3 runs inference in the Rust + CUDA port
+              <code>mryolkis/deformer</code> (CC-BY-NC 4.0) and keeps the small Python layer only as the localhost job API.
             </p>
           </div>
           <div>
@@ -322,9 +325,10 @@ export function ModelsView({
         <div className="callout">
           <CircleAlert size={17} aria-hidden="true" />
           <p>
-            <strong>License &amp; name:</strong> DeFormer is a Meta research release under CC-BY-NC 4.0. DeFormer DM-12 is an independent, unofficial
-            interface for it; it is not affiliated with or endorsed by Meta. Weights are downloaded from Hugging Face under that license and are not
-            included in this repository. {selected ? `Current default: ${selected.label} (${selected.file}).` : ''}
+            <strong>License &amp; name:</strong> DeFormer is a Meta research release under CC-BY-NC 4.0; the Rust CUDA port by mryolkis is under the
+            same license. DeFormer DM-12 is an independent, unofficial interface; it is not affiliated with or endorsed by Meta. Weights are
+            downloaded from Hugging Face and NVIDIA CUDA runtime libraries from NVIDIA under their terms — neither is included in this repository.{' '}
+            {selected ? `Current default: ${selected.label} (${selected.file}).` : ''}
           </p>
         </div>
       </section>
