@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { encodeWav, exportFilename, renderMixdown, renderStemPack, bytesToBase64 } from '../src/lib/wav';
 import {
@@ -499,5 +501,25 @@ describe('activity strip model', () => {
     expect(items[0].kind).toBe('notice');
     expect(items[0].label).toBe('Engine update ready');
     expect(items[0].actions[0]).toEqual({ kind: 'open-engine', label: 'Update in Engine' });
+  });
+});
+
+describe('PowerShell scripts', () => {
+  it('are ASCII or UTF-8 with BOM so Windows PowerShell 5.1 parses them the same way', () => {
+    // Windows PowerShell 5.1 reads BOM-less .ps1 files as ANSI; a UTF-8 em dash turns into
+    // a smart quote and breaks parsing before the script can write setup-status.json.
+    const dir = join(process.cwd(), 'scripts');
+    const scripts = readdirSync(dir).filter((name) => name.endsWith('.ps1'));
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const name of scripts) {
+      const bytes = readFileSync(join(dir, name));
+      const hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      const body = hasBom ? bytes.subarray(3) : bytes;
+      const nonAscii = [...body].filter((byte) => byte > 0x7f).length;
+      expect(
+        nonAscii === 0 || hasBom,
+        `scripts/${name} contains non-ASCII bytes without a UTF-8 BOM; Windows PowerShell 5.1 will misread it`,
+      ).toBe(true);
+    }
   });
 });

@@ -117,7 +117,7 @@ function Download-Checkpoint([string]$FileName, $Meta) {
                 $fraction = if ($expectedBytes -gt 0) { [Math]::Min(0.99, $have / $expectedBytes) } else { 0 }
                 $haveMb = [math]::Round($have / 1MB)
                 $totalMb = [math]::Round($expectedBytes / 1MB)
-                Write-Status "installing" "model" "Downloading $FileName · $haveMb / $totalMb MB" (40 + 52 * $fraction)
+                Write-Status "installing" "model" "Downloading $FileName - $haveMb / $totalMb MB" (40 + 52 * $fraction)
             }
         }
         if ($proc.ExitCode -ne 0) { throw "Checkpoint download failed (curl exit $($proc.ExitCode)): $($Meta.url)" }
@@ -183,7 +183,7 @@ try {
     }
     if (-not (Test-Path -LiteralPath $Python)) { throw "Python was not created at $Python." }
 
-    Write-Status "installing" "runtime" "Installing engine wrapper packages (FastAPI, SoundFile, ffmpeg helper — about 60 MB, no PyTorch)..." 18
+    Write-Status "installing" "runtime" "Installing engine wrapper packages (FastAPI, SoundFile, ffmpeg helper - about 60 MB, no PyTorch)..." 18
     Invoke-Uv @("pip", "install", "--python", $Python, "-r", $RequirementsPath)
 
     Write-Status "installing" "model" "Checking $Model checkpoint..." 38
