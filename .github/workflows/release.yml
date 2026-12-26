@@ -57,8 +57,10 @@ jobs:
       - name: Typecheck, test and build web app
         run: pnpm check
 
-      - name: Fetch bundled uv
-        run: node scripts/fetch-uv.mjs
+      - name: Fetch bundled uv and Rust engine binary
+        run: |
+          node scripts/fetch-uv.mjs
+          node scripts/fetch-engine.mjs
 
       - name: Build NSIS installer
         run: pnpm tauri build --bundles nsis
@@ -105,10 +107,10 @@ jobs:
 
             Download **`${{ steps.package.outputs.asset }}`**, run it, and launch **DeFormer Studio**.
 
-            The built-in 12-stem demo session works immediately. For your own songs, open **Engine & models** and click **Start engine**: on first run the app installs its private Python 3.12 environment, PyTorch (CUDA 12.8 when an NVIDIA GPU is present, otherwise CPU) and the default **DeFormer-S** checkpoint. This needs an internet connection and downloads several GB one time.
+            The built-in 12-stem demo session works immediately. For your own songs, open **Engine & models** and click **Start engine**. DeFormer Studio 0.3 runs inference in the bundled **Rust + CUDA** engine (no PyTorch): the first run downloads a small engine runtime and the default **DeFormer-S** checkpoint (~176 MB), and the first separation downloads the NVIDIA CUDA runtime (~1.3 GB, one time). Every download and background step is shown in the activity strip at the bottom of the app. Updating from 0.2 removes the old Python/PyTorch files and keeps checkpoints and saved takes.
 
             - Windows 10/11 x64; WebView2 is bootstrapped by the installer if missing
-            - NVIDIA GPU recommended for real separation; CPU inference works but is much slower
+            - Needs an NVIDIA RTX 20-series or newer GPU (compute capability 8.0+) with a current driver; the demo works without one
             - Installer size: ${{ steps.package.outputs.size_mb }} MB
             - SHA-256: `${{ steps.package.outputs.sha256 }}` (also attached as `.sha256`)
 

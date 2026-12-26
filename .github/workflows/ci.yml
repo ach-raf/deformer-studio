@@ -47,8 +47,10 @@ jobs:
       - name: Typecheck, test and build web app
         run: pnpm check
 
-      - name: Fetch bundled uv
-        run: node scripts/fetch-uv.mjs
+      - name: Fetch bundled uv and Rust engine binary
+        run: |
+          node scripts/fetch-uv.mjs
+          node scripts/fetch-engine.mjs
 
       - name: Check Tauri backend
         run: cargo check --locked

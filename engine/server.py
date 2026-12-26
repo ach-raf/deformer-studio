@@ -1,4 +1,7 @@
-"""DeFormer Studio local engine — a localhost-only FastAPI wrapper around DeFormer.
+"""DeFormer Studio local engine — a localhost-only FastAPI wrapper around the Rust DeFormer CLI.
+
+The HTTP API owns uploads, jobs, progress, checkpoint downloads and stem serving.
+Inference is delegated to the bundled Rust + CUDA binary (``engine/bin/deformer``).
 
 Start with:
     engine/.venv/Scripts/python.exe -m uvicorn server:app --host 127.0.0.1 --port 8765
@@ -33,7 +36,7 @@ from runner import (
     SeparationCancelled,
 )
 
-ENGINE_VERSION = "0.2.0"
+ENGINE_VERSION = "0.3.0"
 ENGINE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("DEFORMER_DATA_DIR", str(ENGINE_DIR / ".data"))).resolve()
 CHECKPOINT_DIR = Path(os.environ.get("DEFORMER_CHECKPOINT_DIR", str(DATA_DIR / "checkpoints"))).resolve()
@@ -57,7 +60,8 @@ ALLOWED_EXTENSIONS = {
     ".mkv",
     ".webm",
 }
-DIRECT_AUDIO_EXTENSIONS = {".wav", ".flac", ".ogg"}
+# Formats the Rust CLI (symphonia) decodes itself; everything else is converted by ffmpeg first.
+DIRECT_AUDIO_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac"}
 TERMINAL_STATUSES = {"done", "error", "cancelled"}
 ACTIVE_STATUSES = {"queued", "loading", "separating", "finalizing"}
 
@@ -415,6 +419,7 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
             progress=1.0,
             started_at=_now(),
             device=RUNNER.device,
+            download=None,
         )
         wav_path = input_path
         if extension not in DIRECT_AUDIO_EXTENSIONS:
@@ -422,25 +427,40 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
             _run_ffmpeg(input_path, converted)
             wav_path = converted
 
-        try:
-            import soundfile as sf
-
-            info = sf.info(str(wav_path))
-            update_job(job_id, duration=float(info.frames) / float(info.samplerate), sample_rate=int(info.samplerate), persist=False)
-        except Exception as error:  # soundfile raises several runtime error types
-            logger.warning("Could not read audio info for job %s: %s", job_id, error)
-            raise EngineSetupError(f"The uploaded file could not be read as audio: {error}") from error
-
         if cancel_event.is_set():
             raise SeparationCancelled()
 
         def on_stage(stage: str, progress: float) -> None:
             if stage == "loading_model":
-                update_job(job_id, status="loading", stage=f"Loading {label}", progress=progress)
+                update_job(job_id, status="loading", stage=f"Loading {label}", progress=progress, download=None)
             elif stage == "separating":
                 update_job(job_id, status="separating", stage="Separating in 4-second windows", progress=progress)
             elif stage == "finalizing":
-                update_job(job_id, status="finalizing", stage="Writing stems", progress=max(progress, 93.0))
+                update_job(job_id, status="finalizing", stage="Writing stems", progress=max(progress, 93.0), download=None)
+
+        def on_download(info: Optional[dict[str, Any]]) -> None:
+            if info is None:
+                update_job(job_id, persist=False, download=None)
+                return
+            fraction = info.get("progress")
+            mapped = 1.5 + (2.5 * (float(fraction) / 100.0) if isinstance(fraction, (int, float)) else 0.0)
+            action = info.get("action")
+            name = info.get("label") or "CUDA runtime"
+            if action == "downloading":
+                stage = f"Downloading CUDA runtime · {name} {info.get('detail', '')}".strip()
+            elif action == "installing":
+                stage = f"Installing CUDA runtime · {name}"
+            else:
+                stage = "Waiting for another DeFormer process to install CUDA"
+            update_job(
+                job_id,
+                persist=False,
+                status="loading",
+                stage=stage,
+                progress=round(mapped, 1),
+                download=info,
+            )
+            logger.info("Job %s: %s", job_id, stage)
 
         def on_windows(done: int, total: int) -> None:
             mapped = 6.0 + 86.0 * (done / max(1, total))
@@ -452,6 +472,7 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
                 progress=round(mapped, 1),
                 windows_done=done,
                 windows_total=total,
+                download=None,
             )
 
         model_id = _jobs[job_id]["model"]
@@ -467,6 +488,7 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
             on_stage=on_stage,
             on_windows=on_windows,
             cancel_event=cancel_event,
+            on_download=on_download,
         )
         update_job(
             job_id,
@@ -479,6 +501,7 @@ def _run_job(job_id: str, input_path: Path, extension: str, selected_stems: list
             stems=selected_stems,
             windows_total=result.windows_total,
             windows_done=result.windows_total,
+            download=None,
             error=None,
         )
         logger.info("Job %s finished: %s (%d stems, %.1fs).", job_id, _jobs[job_id]["filename"], len(selected_stems), result.duration)
@@ -518,14 +541,16 @@ def create_app() -> FastAPI:
     def health() -> dict[str, Any]:
         with _jobs_lock:
             active = _active_job_id
+        runtime = RUNNER.runtime_info()
         return {
             "status": "ok",
             "version": ENGINE_VERSION,
-            "device": "cuda" if RUNNER.device.startswith("cuda") else "cpu",
+            "backend": "rust-cuda",
+            "device": "cuda" if RUNNER.gpu_name else "cpu",
             "gpu": RUNNER.gpu_name,
             "vram_gb": round(RUNNER.vram_gb, 1) if RUNNER.vram_gb else None,
-            "torch": RUNNER.torch_version,
-            "cuda": RUNNER.cuda_version,
+            "runtime": runtime["label"] or "deformer (missing)",
+            "cuda": "12.1 / cuDNN 9.1",
             "ffmpeg": FFMPEG_PATH is not None,
             "stems": list(STEM_ORDER),
             "active_job_id": active,
@@ -534,6 +559,10 @@ def create_app() -> FastAPI:
                 "data_dir": str(DATA_DIR),
                 "install": "pwsh -File scripts/setup-engine.ps1",
                 "start": "pwsh -File scripts/start-engine.ps1",
+                "engine_binary": runtime["binary"],
+                "engine_version": runtime["version"],
+                "cuda_ready": runtime["cuda_ready"],
+                "cuda_cache_dir": runtime["cuda_cache_dir"],
             },
             "models": RUNNER.models_info(),
         }
@@ -650,7 +679,7 @@ def create_app() -> FastAPI:
         if extension not in DIRECT_AUDIO_EXTENSIONS and FFMPEG_PATH is None:
             raise HTTPException(
                 status_code=400,
-                detail=f"{extension} files need ffmpeg to decode, and ffmpeg was not found on this machine. Upload WAV, FLAC or OGG, or install ffmpeg.",
+                detail=f"{extension} files need ffmpeg to decode, and ffmpeg was not found on this machine. Upload WAV, FLAC, OGG, MP3, M4A or AAC, or install ffmpeg.",
             )
 
         job_id = uuid.uuid4().hex[:12]
@@ -715,6 +744,7 @@ def create_app() -> FastAPI:
             "error": None,
             "windows_total": None,
             "windows_done": None,
+            "download": None,
             "device": RUNNER.device,
             "bytes": total_written,
         }

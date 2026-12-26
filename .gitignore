@@ -6,8 +6,8 @@ dist-ssr
 coverage
 shots
 engine/.venv
+engine/bin/
 engine/.data/*
-engine/vendor/DeFormer/**/__pycache__
 engine/**/__pycache__
 *.pyc
 *.log

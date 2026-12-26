@@ -1,36 +1,46 @@
 #!/usr/bin/env bash
-# DeFormer Studio engine setup for Linux / macOS.
-# Usage: bash scripts/setup-engine.sh [model-file] [--cpu]
+# DeFormer Studio engine setup for Linux x86-64.
+# Usage: bash scripts/setup-engine.sh [model-file]
+#
+# Inference runs in the bundled Rust + CUDA binary (engine/bin/deformer, fetched from the
+# pinned mryolkis/deformer release). Python is only the localhost job API wrapper.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINE="$ROOT/engine"
 VENV="$ENGINE/.venv"
 MODEL="${1:-deformer_s.pt}"
-CPU="${2:-}"
 
-cd "$ENGINE"
+echo "==> Fetching the pinned DeFormer Rust engine binary"
+node "$ROOT/scripts/fetch-engine.mjs"
+if [ ! -x "$ENGINE/bin/deformer" ]; then
+  echo "The Rust engine binary was not found at engine/bin/deformer." >&2
+  exit 1
+fi
+
+if ! command -v nvidia-smi >/dev/null 2>&1; then
+  echo "WARNING: nvidia-smi was not found. The Rust CUDA engine needs an NVIDIA RTX 20-series or newer GPU." >&2
+fi
+
 if ! command -v uv >/dev/null 2>&1; then
   echo "uv is required. Install it from https://docs.astral.sh/uv/ and re-run." >&2
   exit 1
 fi
 
-echo "==> Creating Python 3.12 virtualenv"
+cd "$ENGINE"
+# Remove an old PyTorch virtualenv (0.1/0.2) and obsolete vendored Python package.
+if [ -d "$VENV/lib" ] && compgen -G "$VENV/lib/python*/site-packages/torch" >/dev/null; then
+  echo "==> Removing old Python/PyTorch engine environment"
+  rm -rf "$VENV"
+fi
+rm -rf "$ENGINE/vendor" "$ENGINE/fast_attention.py"
+
+echo "==> Creating Python 3.12 virtualenv (small wrapper env, no PyTorch)"
 uv venv "$VENV" --python 3.12
 PY="$VENV/bin/python"
 
-echo "==> Installing PyTorch and torchaudio"
-if [ "$CPU" = "--cpu" ] || [ "${DEFORMER_CPU:-}" = "1" ]; then
-  uv pip install --python "$PY" "torch==2.11.0" "torchaudio==2.11.0" --index-url "https://download.pytorch.org/whl/cpu"
-else
-  uv pip install --python "$PY" "torch==2.11.0" "torchaudio==2.11.0"
-fi
-
-echo "==> Installing engine web stack"
-uv pip install --python "$PY" "fastapi>=0.115" "uvicorn>=0.30" "python-multipart>=0.0.9" "soundfile>=0.12" "numpy>=1.24" "imageio-ffmpeg>=0.5"
-
-echo "==> Installing vendored DeFormer"
-uv pip install --python "$PY" --no-deps -e "$ENGINE/vendor/DeFormer"
+echo "==> Installing the engine wrapper dependencies"
+uv pip install --python "$PY" -r "$ENGINE/requirements.txt"
 
 mkdir -p "$ENGINE/.data/checkpoints"
 echo "==> Fetching and verifying $MODEL"
@@ -72,5 +82,7 @@ print(f"Checksum verified for {model}")
 PY
 
 echo "==> Smoke test"
-"$PY" -c "import torch, fastapi, soundfile, imageio_ffmpeg; print('torch', torch.__version__, '| cuda:', torch.cuda.is_available())"
+"$ENGINE/bin/deformer" --version
+"$PY" -c "import fastapi, soundfile, imageio_ffmpeg; print('engine wrapper ready (no PyTorch needed)')"
 echo "Engine ready. Start with: pnpm engine"
+echo "The first separation downloads ~1.3 GB of NVIDIA CUDA runtime libraries once into ~/.cache/DeFormer."

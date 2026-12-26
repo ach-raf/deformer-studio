@@ -1,47 +1,30 @@
-"""DeFormer model loading and progress-aware separation for the local engine.
+"""Rust + CUDA DeFormer runner.
 
-The separation loop mirrors ``deformer.inference.Separator.separate_tensor`` (same
-window starts, floored Hann weights, overlap-add accumulation), adding a callback
-after every batch of windows and a cancellation check between batches.
+The heavy lifting (model loading, STFT/iSTFT, axial attention, overlap-add, stem
+writing) is done by the prebuilt ``deformer`` Rust CLI (mryolkis/deformer,
+CC-BY-NC 4.0) in ``engine/bin``. This module only supervises that process:
+it resolves the binary and checkpoint, streams progress lines back to the
+engine API, maps cancellation to process termination, and moves the written
+stems into the job's ``stems`` folder.
 """
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Any, Callable, Optional
 
-import numpy as np
-import soundfile as sf
-import torch
-import torch.nn.functional as F
+logger = logging.getLogger("deformer.runner")
 
-from fast_attention import fast_attention
-
-logger = logging.getLogger("deformer.engine.runner")
-
-
-def _fast_attention_enabled() -> bool:
-    raw = os.environ.get("DEFORMER_FAST_ATTENTION", "1").strip().lower()
-    return raw not in ("0", "off", "false", "no")
-
-
-def _fast_attention_context(model):
-    """Fused QK-norm + RoPE attention (faster, rounding-level difference vs reference).
-
-    Disable with ``DEFORMER_FAST_ATTENTION=0`` to get the reference attention exactly.
-    """
-    if not _fast_attention_enabled():
-        return contextlib.nullcontext(model)
-    return fast_attention(model)
-
-
-# Output order is the checkpoint order. Keep in sync with src/data/stems.ts.
-STEM_ORDER: tuple[str, ...] = (
+STEM_ORDER = [
     "drums",
     "bass",
     "vocals",
@@ -54,7 +37,7 @@ STEM_ORDER: tuple[str, ...] = (
     "sitar",
     "sfx",
     "strings",
-)
+]
 
 MODEL_FILES: dict[str, str] = {
     "deformer_m": "deformer_m.pt",
@@ -70,388 +53,254 @@ MODEL_LABELS: dict[str, str] = {
     "deformer_paper_adv": "DeFormer paper + adv",
 }
 
+# Libraries the Rust binary needs (pinned CUDA 12.1.1 / cuDNN 9.1 redistributables).
+# It downloads any missing ones into its own cache on the first separation; this
+# list mirrors src/cuda/packages.rs so health can say whether that download is needed.
+CUDA_LIBRARY_FILES: dict[str, tuple[str, ...]] = {
+    "CUDA Runtime": ("cudart64_12.dll",),
+    "NVRTC": ("nvrtc-builtins64_121.dll", "nvrtc64_120_0.dll"),
+    "cuBLAS": ("cublasLt64_12.dll", "cublas64_12.dll"),
+    "cuFFT": ("cufft.dll", "cufft64_11.dll"),
+    "cuDNN": (
+        "cudnn64_9.dll",
+        "cudnn_graph64_9.dll",
+        "cudnn_ops64_9.dll",
+        "cudnn_adv64_9.dll",
+        "cudnn_cnn64_9.dll",
+        "cudnn_heuristic64_9.dll",
+        "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll",
+    ),
+}
+
+_BATCH_LINE = re.compile(r"^\[(\d+)/(\d+)\]\s+.*\s+·\s+(?:CUDA|CPU)\s+·\s+(\d+)(?:[–-](\d+))?/(\d+)\s*$")
+_DOWNLOAD_LINE = re.compile(r"^Downloading\s+(.+?)\s+·\s+(\d+)\s+/\s+(\d+)\s+MiB\s*$")
+_INSTALL_LINE = re.compile(r"^Installing\s+(.+?)\s*…\s*$")
+_LOADING_LINE = re.compile(r"^Loading\s+.+\s+·\s+(?:CUDA|CPU)\s*$")
+
+_CREATE_NO_WINDOW = 0x0800_0000 if sys.platform == "win32" else 0
+
 
 class SeparationCancelled(Exception):
-    """Raised when a job is cancelled between overlap-add batches."""
+    """Raised when a job is cancelled by the user."""
 
 
 class EngineSetupError(RuntimeError):
-    """Raised when the engine cannot run because a dependency or checkpoint is missing."""
+    """Raised when the engine cannot run because a dependency, GPU or checkpoint is missing."""
 
 
 @dataclass
-class StemResult:
-    stems: dict[str, np.ndarray]  # name -> float32 [channels, samples]
-    sample_rate: int
+class SeparationResult:
     duration: float
+    sample_rate: int
     windows_total: int
 
 
-@torch.no_grad()
-def _bottleneck_in_chunks(model, latent: torch.Tensor, attn_chunk: int = 0, mlp_chunk: int = 0) -> torch.Tensor:
-    """DeFormer's De-Mix bottleneck with chunked activations [B, C, Fr, T] -> [B, K, Fr, T, C].
-
-    Each ``AxialJointBlock`` runs time attention independently for every frequency
-    bin (batch B*Fr), frequency attention independently for every time frame
-    (batch B*T), and a position-wise MLP. Chunking those independent axes, plus the
-    expand/contract projections, is mathematically identical to the reference
-    ``DeMixBottleneck.forward`` but keeps peak VRAM to a few gigabytes instead of
-    spilling into shared GPU memory on 12 GB cards.
-    """
-    bottleneck = model.bottleneck
-    blocks = bottleneck.blocks
-    B, C, Fr, T = latent.shape
-    K = bottleneck.n_slots
-    width = bottleneck.width
-    if attn_chunk <= 0:
-        attn_chunk = int(os.environ.get("DEFORMER_ATTN_CHUNK", "16") or 16)
-    if mlp_chunk <= 0:
-        mlp_chunk = int(os.environ.get("DEFORMER_MLP_CHUNK", "24") or 24)
-    attn_chunk = max(1, attn_chunk)
-    mlp_chunk = max(1, mlp_chunk)
-
-    embed = bottleneck.embed.view(1, K, 1, 1, width)  # [1, K, 1, 1, W], broadcasts over Fr/T
-
-    # Expand every latent position into K slot streams, chunked over frequency.
-    # Keep the same physical memory layout as the reference: the broadcast add
-    # `+ embed` in DeFormer leaves h with [B, T, K, Fr, W] physical strides, and
-    # bf16 GEMM rounding in `contract` can differ by 1 ULP for another layout.
-    h = None
-    for f0 in range(0, Fr, mlp_chunk):
-        f1 = min(Fr, f0 + mlp_chunk)
-        n = f1 - f0
-        part = bottleneck.expand(latent[:, :, f0:f1].permute(0, 2, 3, 1)).view(B, n, T, K, width)
-        part = part.permute(0, 3, 1, 2, 4) + embed  # fp32 after adding the fp32 slot embedding
-        if h is None:
-            h = torch.empty((B, T, K, Fr, width), dtype=part.dtype, device=part.device).permute(0, 2, 3, 1, 4)
-        h[:, :, f0:f1] = part
-        del part
-
-    for block in blocks:
-        # Time attention: rows are independent across (batch, frequency).
-        for f0 in range(0, Fr, attn_chunk):
-            f1 = min(Fr, f0 + attn_chunk)
-            n = f1 - f0
-            part = h[:, :, f0:f1].permute(0, 2, 1, 3, 4).reshape(B * n, K * T, width)
-            res = block.time_attn(part)
-            h[:, :, f0:f1] = res.reshape(B, n, K, T, width).permute(0, 2, 1, 3, 4)
-            del part, res
-        # Frequency attention: rows are independent across (batch, time).
-        for t0 in range(0, T, attn_chunk):
-            t1 = min(T, t0 + attn_chunk)
-            n = t1 - t0
-            part = h[:, :, :, t0:t1].permute(0, 3, 1, 2, 4).reshape(B * n, K * Fr, width)
-            res = block.freq_attn(part)
-            h[:, :, :, t0:t1] = res.reshape(B, n, K, Fr, width).permute(0, 2, 3, 1, 4)
-            del part, res
-        # Position-wise MLP, chunked over frequency.
-        for f0 in range(0, Fr, mlp_chunk):
-            f1 = min(Fr, f0 + mlp_chunk)
-            h[:, :, f0:f1] = block.mlp(h[:, :, f0:f1])
-
-    # Contract back to trunk width with the per-slot channel affine (FiLM), chunked.
-    channels = bottleneck.contract.out_features
-    slots = None
-    scale = bottleneck.affine_scale.view(1, K, 1, 1, channels)
-    shift = bottleneck.affine_shift.view(1, K, 1, 1, channels)
-    for f0 in range(0, Fr, mlp_chunk):
-        f1 = min(Fr, f0 + mlp_chunk)
-        part = bottleneck.contract(h[:, :, f0:f1]) * scale + shift  # fp32 via promotion, like reference
-        if slots is None:
-            slots = part.new_empty((B, K, Fr, T, channels))
-        slots[:, :, f0:f1] = part
-        del part
-    del h
-    assert slots is not None
-    return slots
+def _cuda_cache_dir() -> Path:
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA")
+        if base:
+            return Path(base) / "DeFormer" / "cuda-12.1.1-cudnn-9.1"
+        return Path.home() / "AppData" / "Local" / "DeFormer" / "cuda-12.1.1-cudnn-9.1"
+    base = os.environ.get("XDG_CACHE_HOME")
+    root = Path(base) if base and os.path.isabs(base) else Path.home() / ".cache"
+    return root / "DeFormer" / "cuda-12.1.1-cudnn-9.1"
 
 
-@torch.no_grad()
-def low_memory_forward(
-    model,
-    mix: torch.Tensor,
-    slot_chunk: int,
-    attn_chunk: int = 0,
-    mlp_chunk: int = 0,
-    fusion_chunk: int = 0,
-    slot_indices: Optional[Sequence[int]] = None,
-) -> torch.Tensor:
-    """Run DeFormer's forward pass while chunking the bottleneck and slot decoder.
-
-    DeFormer's reference forward folds all K=12 slots onto the batch axis for the
-    shared decoder and keeps whole-batch attention/MLP activations in the De-Mix
-    bottleneck, so peak VRAM reaches ~9.5 GB for DeFormer-S and far more for
-    DeFormer-M. Here the bottleneck's independent axes are chunked and the twelve
-    slots are decoded in small groups (each slot uses the same shared decoder and
-    its own readout), giving the same mathematical result with a fraction of the
-    memory. ``mix`` is [B, C, L] with L == cfg.segment_samples.
-
-    ``slot_indices`` optionally limits decoding to those slot ids (in that order);
-    the De-Mix bottleneck still computes all K slots, since slots attend to each
-    other there, but the per-slot decoder stages are skipped for the others.
-    """
-    cfg = model.cfg
-    B, _, L = mix.shape
-    if L != cfg.segment_samples:
-        raise ValueError(f"low_memory_forward expects {cfg.segment_samples} samples, got {L}")
-    pad = cfg.stft_padding()
-    spec = model._stft(F.pad(mix, (0, pad)))
-    with model._body_autocast(spec), _fast_attention_context(model):
-        latent, levels = model._encode(spec)
-        slots = _bottleneck_in_chunks(model, latent, attn_chunk, mlp_chunk)  # [B, K, Fr, T, C]
-        stems_spec = _decode_slots_in_chunks(model, slots, levels, slot_chunk, fusion_chunk, slot_indices)
-    return model._istft(stems_spec, B)[..., :L]
-
-
-@torch.no_grad()
-def _fusion_layer_in_chunks(fusion, x: torch.Tensor, skip: torch.Tensor, chunk: int) -> torch.Tensor:
-    """JointFusionLayer with its independent frequency rows processed in chunks.
-
-    Reference ``_fuse`` folds ``B * Fr`` rows into the batch, so full-resolution
-    skip stages allocate large attention/MLP activations. Rows are independent, so
-    chunking over Fr is mathematically identical with a small memory footprint.
-    """
-    B, C, Fr, T = x.shape
-    out = torch.empty_like(x)
-    for f0 in range(0, Fr, chunk):
-        f1 = min(Fr, f0 + chunk)
-        n = f1 - f0
-        h = torch.stack([x[:, :, f0:f1], skip[:, :, f0:f1]], dim=1)
-        h = h.permute(0, 3, 1, 4, 2).reshape(B * n, 2 * T, C)
-        h = fusion.mlp(fusion.attn(h))
-        h = h.view(B * n, 2, T, C).permute(0, 2, 1, 3).reshape(B * n, T, 2 * C)
-        h = fusion.proj(h).view(B, n, T, C).permute(0, 3, 1, 2)
-        out[:, :, f0:f1] = h
-    return out
-
-
-@torch.no_grad()
-def _decode_slots_in_chunks(
-    model,
-    slots: torch.Tensor,
-    levels: list,
-    slot_chunk: int,
-    fusion_chunk: int = 0,
-    slot_indices: Optional[Sequence[int]] = None,
-) -> torch.Tensor:
-    """Decode [B, K, Fr, T, C] slot latents in chunks -> specs ordered [B*n, 2C, F, T].
-
-    ``slot_indices`` selects which slot ids to decode and in what order (default all).
-    """
-    B, K = slots.shape[0], slots.shape[1]
-    fusions = model.fusions
-    upsamplers = model.upsamplers
-    readout = upsamplers[-1]
-    if not hasattr(readout, "slots") or len(readout.slots) != K:
-        raise RuntimeError("Unexpected DeFormer readout layout; cannot chunk slot decoding.")
-    level_list = list(reversed(levels))
-    if len(fusions) != len(upsamplers) or len(level_list) != len(upsamplers):
-        raise RuntimeError("Unexpected DeFormer decoder depth; cannot chunk slot decoding.")
-    if fusion_chunk <= 0:
-        fusion_chunk = int(os.environ.get("DEFORMER_FUSION_CHUNK", "64") or 64)
-    fusion_chunk = max(1, fusion_chunk)
-    indices = list(range(K)) if slot_indices is None else [int(i) for i in slot_indices]
-    if not indices:
-        raise ValueError("slot_indices must name at least one slot")
-    for index in indices:
-        if index < 0 or index >= K:
-            raise ValueError(f"slot index {index} out of range for {K} slots")
-
-    step = max(1, min(int(slot_chunk), len(indices)))
-    full_specs = []
-    for start in range(0, len(indices), step):
-        group = indices[start : start + step]
-        count = len(group)
-        x = slots[:, group].permute(0, 1, 4, 2, 3).flatten(0, 1)  # [B*count, C, Fr, T]
-        for layer, (fusion, upsample, (skip, sizes, sizes_in)) in enumerate(zip(fusions, upsamplers, level_list)):
-            skip_rows = skip.repeat_interleave(count, dim=0)
-            if fusion_chunk < skip_rows.shape[2]:
-                x = _fusion_layer_in_chunks(fusion, x, skip_rows, fusion_chunk)
-            else:
-                x = fusion(x, skip_rows)
-            if layer == len(upsamplers) - 1:
-                # Final PerSlotReadout has K slot-specific up-samplers. Route each slot in this
-                # chunk through its own readout weights instead of reshaping all K at once.
-                slot_outputs = []
-                for b in range(B):
-                    for j in range(count):
-                        slot_k = group[j]
-                        item = x[b * count + j : b * count + j + 1]  # [1, C, Fr, T]
-                        slot_outputs.append(readout.slots[slot_k](item, sizes, sizes_in))  # [1, 2C, F, T]
-                x = torch.cat(slot_outputs, dim=0)  # order: b-major, then slot j
-            else:
-                x = upsample(x, sizes, sizes_in)
-        full_specs.append(x.reshape(B, count, *x.shape[1:]))
-    return torch.cat(full_specs, dim=1).reshape(B * len(indices), *full_specs[0].shape[2:])
-
-
-class ProgressSeparator:
-    """A thin wrapper around DeFormer's Separator with progress callbacks."""
-
-    def __init__(self, separator) -> None:
-        self.separator = separator
-        self.cfg = separator.cfg
-        self.model = separator.model
-        self.overlap = separator.overlap
-        self.batch_size = separator.batch_size
-        self.slot_chunk = 0  # 0 = reference full-batch decode; 1..K-1 = low-memory chunked slot decode
-
-    def _window_starts(self, n_samples: int) -> list[int]:
-        seg = self.cfg.segment_samples
-        hop = max(1, int(round(seg * (1 - self.overlap))))
-        starts = list(range(0, max(n_samples - seg, 0) + 1, hop))
-        if starts[-1] + seg < n_samples:
-            starts.append(n_samples - seg)
-        return starts
-
-    @torch.no_grad()
-    def separate(
-        self,
-        wav: torch.Tensor,
-        sample_rate: int,
-        stems: Sequence[str],
-        on_windows: Optional[Callable[[int, int], None]] = None,
-        cancel_event: Optional[threading.Event] = None,
-    ) -> tuple[dict[str, np.ndarray], int]:
-        """Separate [C, N] at ``sample_rate`` into the requested stems as float32 arrays."""
-        import torchaudio
-
-        sample_rate = int(sample_rate)
-        wav = wav.float().reshape(-1, wav.shape[-1])
-        if wav.shape[0] == 1 and self.cfg.audio_channels == 2:
-            logger.info("Mono input duplicated to stereo for DeFormer (trained on stereo).")
-            wav = wav.repeat(2, 1)
-        elif wav.shape[0] > self.cfg.audio_channels:
-            wav = wav[: self.cfg.audio_channels]
-        n_in = wav.shape[-1]
-        if sample_rate != self.cfg.sample_rate:
-            logger.info("Resampling input %s Hz -> %s Hz for DeFormer.", sample_rate, self.cfg.sample_rate)
-            wav = torchaudio.functional.resample(wav, sample_rate, self.cfg.sample_rate)
-        wav = wav.cpu()
-        names = list(stems)
-        for name in names:
-            if name not in self.cfg.sources:
-                raise ValueError(f"Unknown stem requested: {name}")
-        if not names:
-            raise ValueError("No stems requested")
-        slot_indices = [self.cfg.sources.index(name) for name in names]
-        all_slots = list(range(len(self.cfg.sources)))
-
-        seg = self.cfg.segment_samples
-        n = wav.shape[-1]
-        wav_padded = torch.nn.functional.pad(wav, (0, max(0, seg - n)))
-        starts = self._window_starts(wav_padded.shape[-1])
-        total = len(starts)
-        weight = torch.hann_window(seg, periodic=True).clamp_min(1e-2)
-        acc = torch.zeros(len(names), wav_padded.shape[0], wav_padded.shape[-1])
-        norm = torch.zeros(wav_padded.shape[-1])
-        device = next(self.model.parameters()).device
-
-        logger.info(
-            "Overlap-add separation: %.2fs audio, %d windows of %.1fs, overlap %.2f, batch %d, %d/%d stems, device %s",
-            n / self.cfg.sample_rate,
-            total,
-            seg / self.cfg.sample_rate,
-            self.overlap,
-            self.batch_size,
-            len(names),
-            len(all_slots),
-            device,
+def _query_nvidia_gpu() -> tuple[Optional[str], Optional[float]]:
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
         )
-        for i in range(0, total, self.batch_size):
-            if cancel_event is not None and cancel_event.is_set():
-                raise SeparationCancelled()
-            batch = starts[i : i + self.batch_size]
-            chunks = torch.stack([wav_padded[:, s : s + seg] for s in batch]).to(device)
-            use_chunked = 0 < self.slot_chunk < len(all_slots) and hasattr(self.model, "_encode") and hasattr(self.model, "_decode")
-            if use_chunked:
-                requested = None if slot_indices == all_slots else slot_indices
-                out = low_memory_forward(self.model, chunks, self.slot_chunk, slot_indices=requested).float().cpu()
-            else:
-                with _fast_attention_context(self.model):
-                    out = self.model(chunks).float().cpu()
-                out = out[:, slot_indices]
-            for s, stem_tensor in zip(batch, out):
-                acc[..., s : s + seg] += stem_tensor * weight
-                norm[s : s + seg] += weight
-            if on_windows is not None:
-                on_windows(min(total, i + len(batch)), total)
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning("Could not query nvidia-smi: %s", error)
+        return None, None
+    if result.returncode != 0:
+        logger.warning("nvidia-smi exited with %s: %s", result.returncode, (result.stderr or "").strip())
+        return None, None
+    first = next((line.strip() for line in result.stdout.splitlines() if line.strip()), "")
+    if not first:
+        logger.warning("nvidia-smi returned no GPU rows.")
+        return None, None
+    parts = [part.strip() for part in first.split(",")]
+    name = parts[0] if parts else None
+    vram_gb: Optional[float] = None
+    if len(parts) > 1:
+        try:
+            vram_gb = round(float(parts[1]) / 1024.0, 1)
+        except ValueError:
+            logger.warning("Could not parse nvidia-smi memory value: %r", parts[1])
+    return name, vram_gb
 
-        mixed = (acc / norm.clamp_min(1e-8))[..., :n]
-        result: dict[str, np.ndarray] = {}
-        for index, name in enumerate(names):
-            signal = mixed[index]
-            if sample_rate != self.cfg.sample_rate:
-                signal = torchaudio.functional.resample(signal, self.cfg.sample_rate, sample_rate)
-            signal = signal[..., :n_in].contiguous().cpu().numpy().astype(np.float32, copy=False)
-            result[name] = signal
-        return result, total
+
+def _wav_info(path: Path) -> tuple[int, float]:
+    """Return (sample_rate, duration) for a written stem, using soundfile."""
+    try:
+        import soundfile as sf
+
+        info = sf.info(str(path))
+        return int(info.samplerate), float(info.frames) / float(info.samplerate)
+    except Exception as error:  # soundfile raises several runtime error types
+        logger.warning("Could not read audio info from %s: %s", path, error)
+        raise EngineSetupError(f"The Rust engine wrote an unreadable stem file ({path.name}): {error}") from error
+
+
+def _kill_process_tree(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    pid = process.pid
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.warning("taskkill failed for deformer process %s: %s", pid, error)
+    else:
+        try:
+            process.terminate()
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.warning("Could not terminate deformer process %s: %s", pid, error)
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        logger.warning("Deformer process %s did not exit after kill; killing hard.", pid)
+        try:
+            process.kill()
+        except OSError as error:
+            logger.warning("Could not kill deformer process %s: %s", pid, error)
+        process.wait(timeout=5)
 
 
 class DeFormerRunner:
-    """Owns the loaded checkpoint(s) and runs separations one at a time."""
+    """Runs DeFormer jobs through the bundled Rust + CUDA CLI."""
 
     def __init__(self, checkpoints_dir: Path, device: Optional[str] = None) -> None:
         self.checkpoints_dir = Path(checkpoints_dir)
-        self._lock = threading.Lock()
-        self._separator = None
-        self._loaded_key: Optional[tuple[str, str]] = None
-        self._requested_device = device
-        self.torch_version = torch.__version__
-        self.cuda_available = bool(torch.cuda.is_available())
-        self.cuda_version = getattr(torch.version, "cuda", None)
-        requested = (device or ("cuda" if self.cuda_available else "cpu")).lower()
-        if requested.startswith("cuda") and not self.cuda_available:
-            logger.warning("CUDA was requested but is not available; falling back to CPU.")
-            requested = "cpu"
-        self.device = requested
-        self.gpu_name: Optional[str] = None
-        self.vram_gb: Optional[float] = None
-        if self.cuda_available and self.device.startswith("cuda"):
-            self.gpu_name = torch.cuda.get_device_name(0)
-            try:
-                self.vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
-            except Exception as error:  # pragma: no cover - only on unusual CUDA setups
-                logger.warning("Could not read CUDA device memory: %s", error)
-            logger.info(
-                "CUDA ready: %s (%s, %.1f GB VRAM), torch %s, cuda %s",
-                self.gpu_name,
-                self.device,
-                self.vram_gb or 0.0,
-                self.torch_version,
-                self.cuda_version,
+        self.engine_dir = Path(__file__).resolve().parent
+        self._explicit_device = device
+        self._binary = self._resolve_binary()
+        self._version = self._read_version()
+        self._gpu, self._vram_gb = _query_nvidia_gpu()
+        self._cuda_cache = _cuda_cache_dir()
+        self.device = "cuda" if self._gpu else "cpu"
+        self.gpu_name = self._gpu
+        self.vram_gb = self._vram_gb
+        logger.info(
+            "Rust engine backend: binary=%s version=%s gpu=%s vram=%sGB device=%s",
+            self._binary,
+            self._version,
+            self._gpu,
+            self._vram_gb,
+            self.device,
+        )
+        if self._explicit_device and self._explicit_device.lower().startswith("cpu"):
+            logger.warning(
+                "DEFORMER_DEVICE=%s ignored: the Rust CUDA backend needs an NVIDIA GPU with compute capability 8.0+.",
+                self._explicit_device,
             )
-        else:
-            logger.info("Running on CPU with torch %s. Separation will be slower.", self.torch_version)
+        if not self._binary:
+            logger.error("DeFormer Rust binary not found. Run `node scripts/fetch-engine.mjs` or reinstall the app.")
+        if not self._gpu:
+            logger.warning("nvidia-smi is unavailable; separations will fail until an NVIDIA GPU and driver are present.")
 
-    def _choose_slot_chunk(self, model_id: str) -> int:
-        """How many of the twelve slots to decode per pass (lower = less VRAM, more sequential compute)."""
-        raw = os.environ.get("DEFORMER_SLOT_CHUNK", "").strip().lower()
-        if raw in ("full", "off"):
-            return 0
-        if raw.isdigit():
-            return int(raw)
-        if not self.device.startswith("cuda"):
-            # Even on CPU, chunking keeps peak RAM reasonable on ordinary machines.
-            return 2
-        vram = self.vram_gb or 0.0
-        # Decoder activations scale with the slot batch: full decode is only comfortable on very large cards.
-        if vram >= 38:
-            return 0
-        if vram >= 22:
-            return 4
-        if vram >= 15:
-            return 3
-        return 2
+    # ── discovery ──────────────────────────────────────────────────────────
 
-    def model_label(self, model_id: str) -> str:
-        return MODEL_LABELS.get(model_id, model_id)
+    def _resolve_binary(self) -> Optional[Path]:
+        explicit = os.environ.get("DEFORMER_BIN", "").strip()
+        names = ["deformer.exe", "deformer"] if sys.platform == "win32" else ["deformer", "deformer.exe"]
+        candidates: list[Path] = []
+        if explicit:
+            candidates.append(Path(explicit))
+        for name in names:
+            candidates.append(self.engine_dir / "bin" / name)
+            candidates.append(self.engine_dir / ".rust" / name)
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        if explicit:
+            logger.error("DEFORMER_BIN is set to %s but no file exists there.", explicit)
+        return None
+
+    def _read_version(self) -> Optional[str]:
+        if not self._binary:
+            return None
+        try:
+            result = subprocess.run(
+                [str(self._binary), "--version"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.warning("Could not read the DeFormer Rust engine version: %s", error)
+            return None
+        if result.returncode != 0:
+            logger.warning(
+                "DeFormer Rust engine --version exited with %s: %s",
+                result.returncode,
+                (result.stderr or result.stdout or "").strip(),
+            )
+            return None
+        return (result.stdout or result.stderr or "").strip() or None
+
+    def _library_available(self, filename: str) -> bool:
+        if (self._cuda_cache / filename).is_file():
+            return True
+        if self._binary and (self._binary.parent / filename).is_file():
+            return True
+        # shutil.which() ignores .dll files on Windows because PATHEXT usually omits them,
+        # so walk PATH directly (mirrors the Rust binary's own availability check).
+        for entry in os.environ.get("PATH", "").split(os.pathsep):
+            if entry and (Path(entry) / filename).is_file():
+                return True
+        return False
+
+    def cuda_runtime_status(self) -> dict[str, Any]:
+        missing: list[str] = []
+        for package, files in CUDA_LIBRARY_FILES.items():
+            if package == "cuFFT":
+                # cuFFT is satisfied by either local name (cufft.dll or cufft64_11.dll).
+                if not any(self._library_available(name) for name in files):
+                    missing.append(files[0])
+                continue
+            for filename in files:
+                if not self._library_available(filename):
+                    missing.append(filename)
+        return {
+            "ready": not missing,
+            "cache_dir": str(self._cuda_cache),
+            "missing": missing,
+        }
+
+    def runtime_info(self) -> dict[str, Any]:
+        cuda = self.cuda_runtime_status()
+        version = (self._version or "").removeprefix("deformer ").strip() or None
+        return {
+            "binary": str(self._binary) if self._binary else None,
+            "binary_present": self._binary is not None,
+            "version": version,
+            "label": self._version,
+            "cuda_ready": cuda["ready"],
+            "cuda_cache_dir": cuda["cache_dir"],
+            "cuda_missing": cuda["missing"],
+        }
 
     def checkpoint_path(self, model_id: str) -> Path:
         return self.checkpoints_dir / MODEL_FILES[model_id]
 
-    def models_info(self) -> list[dict]:
-        items: list[dict] = []
+    def models_info(self) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
         for model_id, filename in MODEL_FILES.items():
             path = self.checkpoints_dir / filename
             available = path.is_file()
@@ -459,127 +308,266 @@ class DeFormerRunner:
                 {
                     "id": model_id,
                     "file": filename,
-                    "label": self.model_label(model_id),
+                    "label": MODEL_LABELS[model_id],
                     "available": available,
                     "size_bytes": path.stat().st_size if available else None,
                 }
             )
         return items
 
-    def _load_separator(self, model_id: str, overlap: float, batch_size: int) -> ProgressSeparator:
-        key = (model_id, self.device)
-        if self._separator is not None and self._loaded_key == key:
-            self._separator.overlap = overlap
-            self._separator.batch_size = batch_size
-            self._separator.slot_chunk = self._choose_slot_chunk(model_id)
-            return self._separator
-
-        checkpoint = self.checkpoint_path(model_id)
-        if not checkpoint.is_file():
-            raise EngineSetupError(
-                f"The checkpoint {checkpoint.name} is not in {self.checkpoints_dir}. "
-                f"Run scripts/setup-engine.ps1 -Model {checkpoint.name} or place the file there from huggingface.co/facebook/DeFormer."
-            )
-        if model_id not in MODEL_FILES:
-            raise EngineSetupError(f"Unknown model '{model_id}'.")
-
-        import gc
-
-        from deformer import Separator, load_model
-
-        # Free the previous checkpoint before loading a new one, so 12 GB cards stay comfortable.
-        if self._separator is not None:
-            logger.info("Switching checkpoint; unloading %s from %s.", self._loaded_key, self.device)
-            self._separator = None
-            self._loaded_key = None
-            gc.collect()
-            if self.cuda_available:
-                torch.cuda.empty_cache()
-
-        started = time.perf_counter()
-        logger.info("Loading %s on %s from %s", model_id, self.device, checkpoint)
-        model = load_model(str(checkpoint), device=self.device)
-        separator = Separator(model, overlap=overlap, batch_size=batch_size)
-        self._separator = ProgressSeparator(separator)
-        self._separator.slot_chunk = self._choose_slot_chunk(model_id)
-        self._loaded_key = key
-        elapsed = time.perf_counter() - started
-        chunk = self._separator.slot_chunk
-        decode_mode = (
-            "reference full forward"
-            if chunk == 0
-            else f"chunked low-memory forward ({chunk} slot(s) per decode pass)"
-        )
-        attention_mode = "fused norm+RoPE attention" if _fast_attention_enabled() else "reference attention"
-        logger.info("Loaded %s in %.2fs (device %s, %s, %s).", model_id, elapsed, self.device, decode_mode, attention_mode)
-        return self._separator
+    # ── separation ─────────────────────────────────────────────────────────
 
     def separate_file(
         self,
+        *,
         wav_path: Path,
         stems_dir: Path,
         model_id: str,
         overlap: float,
         batch_size: int,
-        selected_stems: Sequence[str],
-        on_stage: Optional[Callable[[str, float], None]] = None,
-        on_windows: Optional[Callable[[int, int], None]] = None,
-        cancel_event: Optional[threading.Event] = None,
-    ) -> StemResult:
-        """Load the model, separate a 44.1 kHz stereo WAV, and write PCM24 stem WAVs."""
+        selected_stems: list[str],
+        on_stage: Callable[[str, float], None],
+        on_windows: Callable[[int, int], None],
+        cancel_event: threading.Event,
+        on_download: Optional[Callable[[Optional[dict[str, Any]]], None]] = None,
+    ) -> SeparationResult:
         if model_id not in MODEL_FILES:
             raise EngineSetupError(f"Unknown model '{model_id}'.")
-        stems = [s for s in STEM_ORDER if s in set(selected_stems)] if selected_stems else list(STEM_ORDER)
+        if not self._binary:
+            raise EngineSetupError(
+                "The DeFormer Rust engine binary is missing. Run `node scripts/fetch-engine.mjs` in a checkout, or reinstall DeFormer Studio."
+            )
+        checkpoint = self.checkpoint_path(model_id)
+        if not checkpoint.is_file():
+            raise EngineSetupError(f"The {MODEL_FILES[model_id]} checkpoint is not installed yet.")
+        if not self._gpu:
+            raise EngineSetupError(
+                "DeFormer 0.3 uses the Rust CUDA engine and needs an NVIDIA GPU (compute capability 8.0 or newer, RTX 20-series+) with a current NVIDIA driver. nvidia-smi was not found or reported no GPU."
+            )
+
+        stems = [stem for stem in STEM_ORDER if stem in set(selected_stems)] if selected_stems else list(STEM_ORDER)
         if not stems:
             raise EngineSetupError("No valid stems were selected.")
 
-        # soundfile reads WAV/FLAC/OGG; the server converts everything else with ffmpeg.
-        data, sample_rate = sf.read(str(wav_path), dtype="float32", always_2d=True)
-        wav = torch.from_numpy(np.ascontiguousarray(data.T))
-        duration = float(wav.shape[-1]) / float(sample_rate)
-        logger.info("Input ready: %s, %.2fs at %s Hz, %d channel(s)", wav_path.name, duration, sample_rate, wav.shape[0])
+        stems_dir.mkdir(parents=True, exist_ok=True)
+        out_root = stems_dir.parent / ".rust-out"
+        if out_root.exists():
+            shutil.rmtree(out_root, ignore_errors=True)
+        out_root.mkdir(parents=True, exist_ok=True)
+        input_stem = Path(wav_path).stem
 
-        with self._lock:
-            if on_stage:
+        command = [
+            str(self._binary),
+            str(Path(wav_path).resolve()),
+            "--ckpt",
+            str(checkpoint.resolve()),
+            "-o",
+            str(out_root.resolve()),
+            "--overlap",
+            f"{float(overlap):g}",
+            "--batch-size",
+            str(int(batch_size)),
+            "--overwrite",
+        ]
+        if len(stems) < len(STEM_ORDER):
+            command.extend(["--stems", ",".join(stems)])
+
+        logger.info(
+            "Starting Rust engine: model=%s overlap=%.3f batch=%d stems=%d input=%s",
+            model_id,
+            overlap,
+            batch_size,
+            len(stems),
+            Path(wav_path).name,
+        )
+        started = time.perf_counter()
+        popen_kwargs: dict[str, Any] = {}
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = _CREATE_NO_WINDOW
+        process = subprocess.Popen(
+            command,
+            cwd=str(stems_dir.parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            **popen_kwargs,
+        )
+        logger.info("Rust engine process started (pid %d).", process.pid)
+
+        line_queue: "queue.Queue[Optional[str]]" = queue.Queue()
+
+        def reader() -> None:
+            try:
+                assert process.stdout is not None
+                for line in iter(process.stdout.readline, ""):
+                    line_queue.put(line.rstrip("\r\n"))
+            except Exception as error:  # surface unexpected pipe errors in the log, then close the queue
+                logger.warning("Rust engine output reader stopped: %s", error)
+            finally:
+                line_queue.put(None)
+
+        thread = threading.Thread(target=reader, name="deformer-stdout", daemon=True)
+        thread.start()
+
+        windows_total = 0
+        last_download: Optional[dict[str, Any]] = None
+        error_lines: list[str] = []
+        stage_started = False
+
+        def emit_download(info: Optional[dict[str, Any]]) -> None:
+            nonlocal last_download
+            if last_download == info:
+                return
+            last_download = info
+            if on_download:
+                on_download(info)
+
+        def handle_line(line: str) -> None:
+            nonlocal windows_total, stage_started
+            text = line.strip()
+            if not text:
+                return
+            batch = _BATCH_LINE.match(text)
+            if batch:
+                _index, _count, start_s, end_s, total_s = batch.groups()
+                start = int(start_s)
+                end = int(end_s) if end_s else start
+                total = int(total_s)
+                windows_total = total
+                emit_download(None)
+                if not stage_started:
+                    stage_started = True
+                    on_stage("separating", 6.0)
+                # The line is printed when a batch starts, so windows before it are already done.
+                on_windows(max(0, min(start - 1, total)), total)
+                return
+            download = _DOWNLOAD_LINE.match(text)
+            if download:
+                name, mib_s, total_s = download.groups()
+                mib = int(mib_s)
+                total_mib = int(total_s)
+                emit_download(
+                    {
+                        "kind": "cuda",
+                        "label": name,
+                        "action": "downloading",
+                        "downloaded_bytes": mib * 1024 * 1024,
+                        "total_bytes": total_mib * 1024 * 1024,
+                        "progress": round(mib / total_mib * 100.0, 1) if total_mib else None,
+                        "detail": f"{mib} / {total_mib} MiB",
+                    }
+                )
+                logger.info("Rust engine downloading %s: %s", name, text)
+                return
+            install = _INSTALL_LINE.match(text)
+            if install:
+                name = install.group(1)
+                emit_download(
+                    {
+                        "kind": "cuda",
+                        "label": name,
+                        "action": "installing",
+                        "downloaded_bytes": None,
+                        "total_bytes": None,
+                        "progress": None,
+                        "detail": "extracting NVIDIA libraries",
+                    }
+                )
+                logger.info("Rust engine installing %s.", name)
+                return
+            if text.startswith("Another instance is installing CUDA"):
+                emit_download(
+                    {
+                        "kind": "cuda",
+                        "label": "CUDA runtime",
+                        "action": "waiting",
+                        "downloaded_bytes": None,
+                        "total_bytes": None,
+                        "progress": None,
+                        "detail": "waiting for another DeFormer process",
+                    }
+                )
+                return
+            if text.startswith("Checking CUDA"):
+                on_stage("loading_model", 1.5)
+                return
+            if _LOADING_LINE.match(text):
+                emit_download(None)
                 on_stage("loading_model", 4.0)
-            separator = self._load_separator(model_id, overlap, batch_size)
-            if cancel_event is not None and cancel_event.is_set():
+                return
+            if text.startswith("Error:") or error_lines:
+                error_lines.append(text)
+                return
+            if " -> " in text and text.count(" -> ") == 1:
+                logger.info("Rust engine output: %s", text)
+                return
+            logger.warning("Rust engine: %s", text)
+
+        try:
+            on_stage("loading_model", 1.0)
+            while True:
+                if cancel_event.is_set():
+                    logger.info("Cancel requested; stopping Rust engine process %d.", process.pid)
+                    _kill_process_tree(process)
+                    raise SeparationCancelled()
+                try:
+                    line = line_queue.get(timeout=0.2)
+                except queue.Empty:
+                    if process.poll() is not None and line_queue.empty():
+                        break
+                    continue
+                if line is None:
+                    break
+                handle_line(line)
+            return_code = process.wait()
+
+            if cancel_event.is_set():
                 raise SeparationCancelled()
-            if on_stage:
-                on_stage("separating", 6.0)
+            if return_code != 0:
+                detail = " | ".join(error_lines[-6:]).strip()
+                if not detail:
+                    detail = f"exit code {return_code}"
+                logger.error("Rust engine failed (rc=%s): %s", return_code, detail)
+                if "Install the NVIDIA driver" in detail:
+                    detail = "No NVIDIA driver was found. Install or update the NVIDIA driver; the Rust engine needs an NVIDIA GPU with compute capability 8.0+."
+                elif "compute capability 8.0" in detail:
+                    detail = "This NVIDIA GPU is too old for the Rust engine: compute capability 8.0 or newer (RTX 20-series+) is required."
+                elif "timeout" in detail.lower() and any(token in detail for token in ("cuDNN", "NVIDIA", "CUDA", "NVRTC", "cuBLAS", "cuFFT")):
+                    detail = f"The one-time NVIDIA runtime download was interrupted ({detail}). Try the separation again."
+                else:
+                    detail = f"DeFormer Rust engine failed: {detail}"
+                raise EngineSetupError(detail)
 
-            def report(done: int, total: int) -> None:
-                if on_windows:
-                    on_windows(done, total)
+            if windows_total:
+                on_windows(windows_total, windows_total)
+            on_stage("finalizing", 95.0)
+            produced_dir = out_root / input_stem
+            moved: list[str] = []
+            for stem in stems:
+                source = produced_dir / f"{stem}.wav"
+                if not source.is_file():
+                    raise EngineSetupError(f"The Rust engine finished without writing the {stem} stem (expected {source.name}).")
+                destination = stems_dir / f"{stem}.wav"
+                shutil.move(str(source), str(destination))
+                moved.append(stem)
 
-            started = time.perf_counter()
-            separated, windows_total = separator.separate(
-                wav,
-                sample_rate,
-                stems,
-                on_windows=report,
-                cancel_event=cancel_event,
-            )
-            elapsed = time.perf_counter() - started
+            sample_rate, duration = _wav_info(stems_dir / f"{moved[0]}.wav")
             logger.info(
-                "Separation finished in %.1fs (%.2fx realtime) for %d stems, %d windows.",
-                elapsed,
-                duration / elapsed if elapsed > 0 else 0.0,
-                len(stems),
+                "Rust engine finished in %.2fs: %d stems, %.2fs audio at %d Hz, %d windows.",
+                time.perf_counter() - started,
+                len(moved),
+                duration,
+                sample_rate,
                 windows_total,
             )
-
-            if on_stage:
-                on_stage("finalizing", 93.0)
-            stems_dir.mkdir(parents=True, exist_ok=True)
-            for index, name in enumerate(stems):
-                if cancel_event is not None and cancel_event.is_set():
-                    raise SeparationCancelled()
-                signal = separated[name]  # [C, N]
-                path = stems_dir / f"{name}.wav"
-                # Write 24-bit PCM: mathematically lossless for playback practicalities and ~40% smaller than float32.
-                sf.write(str(path), signal.T, sample_rate, subtype="PCM_24")
-                logger.info("Wrote stem %s (%d frames, %.1f MB)", path.name, signal.shape[-1], path.stat().st_size / 1e6)
-                if on_stage:
-                    on_stage("finalizing", 93.0 + 7.0 * (index + 1) / len(stems))
-            return StemResult(stems=separated, sample_rate=int(sample_rate), duration=duration, windows_total=windows_total)
+            return SeparationResult(duration=duration, sample_rate=sample_rate, windows_total=windows_total)
+        finally:
+            if process.poll() is None:
+                _kill_process_tree(process)
+            thread.join(timeout=2)
+            emit_download(None)
+            shutil.rmtree(out_root, ignore_errors=True)
