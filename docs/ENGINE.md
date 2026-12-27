@@ -2,7 +2,7 @@
 
 DeFormer Studio 0.3 splits the engine in two:
 
-- **Inference** runs in the prebuilt **Rust + CUDA DeFormer CLI** (`engine/bin/deformer.exe` on Windows, `engine/bin/deformer` on Linux x86-64), fetched from the pinned [`mryolkis/deformer`](https://github.com/mryolkis/deformer) release `v0.1.1-rc.5` (CC-BY-NC 4.0) and SHA-256 verified by `scripts/fetch-engine.mjs`.
+- **Inference** runs in the **Rust + CUDA DeFormer CLI** (CC-BY-NC 4.0). On Windows the bundled `engine/bin/deformer.exe` is a modified build of [`mryolkis/deformer`](https://github.com/mryolkis/deformer) `v0.1.1-rc.5` with a clean FP16 tensor-core fast path (FP32 promotion every K=32) and is committed to the repo so installers always bundle it; on Linux x86-64 `scripts/fetch-engine.mjs` still downloads the pinned upstream release and verifies its SHA-256.
 - **The localhost API** is a small FastAPI process (`server.py`) that owns uploads, the single job queue, progress, checkpoint downloads, stem serving and CORS. Python is only a thin wrapper now — **PyTorch, torchaudio and Triton are no longer installed**. `runner.py` spawns the Rust CLI per job, streams its progress lines and moves the written stems into the job folder.
 
 The web UI and the Tauri shell both talk to the wrapper over HTTP on `127.0.0.1` (default port `8765`).
@@ -15,7 +15,7 @@ engine/
 ├─ runner.py             Rust CLI supervisor: spawn, progress parsing, cancellation, stem move
 ├─ requirements.txt      Wrapper dependencies only (FastAPI, Uvicorn, SoundFile, NumPy, imageio-ffmpeg, python-multipart)
 ├─ checkpoints.json      Checkpoint URLs, SHA-256 hashes and sizes
-├─ bin/                  fetched, gitignored: deformer.exe, deformer.version, LICENSE, NOTICE
+├─ bin/                  bundled Windows engine committed to git: deformer.exe, deformer.version, LICENSE, NOTICE (Linux binary gitignored)
 ├─ .venv/                small Python 3.12 wrapper environment (created by setup, gitignored)
 └─ .data/                checkpoints, jobs, logs (gitignored)
    ├─ checkpoints/        deformer_*.pt
@@ -109,7 +109,7 @@ Default CORS origins: `http://localhost:1420`, `http://127.0.0.1:1420`, `http://
 ```json
 {
   "status": "ok",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "backend": "rust-cuda",
   "device": "cuda",
   "gpu": "NVIDIA GeForce RTX 3060",

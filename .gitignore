@@ -6,7 +6,13 @@ dist-ssr
 coverage
 shots
 engine/.venv
-engine/bin/
+# Keep the bundled Windows Rust engine in the repo so release builds bundle the
+# clean FP16 fast build; Linux binaries and local data stay untracked.
+engine/bin/*
+!engine/bin/deformer.exe
+!engine/bin/deformer.version
+!engine/bin/LICENSE
+!engine/bin/NOTICE
 engine/.data/*
 engine/**/__pycache__
 *.pyc

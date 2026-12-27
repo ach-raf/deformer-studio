@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The inference backend is the prebuilt DeFormer Rust + CUDA CLI (mryolkis/deformer).
-// It is downloaded from the pinned GitHub release, verified against the release SHA-256
-// and placed in engine/bin so the Windows installer can bundle it as a Tauri resource.
+// The inference backend is the DeFormer Rust + CUDA CLI (a modified build of mryolkis/deformer).
+// The Windows binary is committed in engine/bin so every checkout and release build bundles it
+// as a Tauri resource; other platforms fall back to the pinned upstream GitHub release, verified
+// against its SHA-256.
 const ENGINE_VERSION = '0.1.1-rc.5';
 const RELEASES = {
   'win32-x64': {
